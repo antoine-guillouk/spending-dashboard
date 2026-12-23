@@ -50,13 +50,30 @@ def test_projection_follows_the_export_and_not_today():
     assert kpis.projection(10000, {1, 2, 3}, "2026-03") is None
 
 
-def test_recurring_needs_three_steady_months():
-    ops = [op(f"2026-0{m}-05", -1000 - m, "Abonnements", key="Filmo") for m in (1, 2, 3)]
+def test_recurring_card_payments_must_be_steady():
+    ops = [op(f"2026-0{m}-05", -1000 - m, "Transport", key="Pass") for m in (1, 2, 3)]
     ops += [op(f"2026-0{m}-06", -amount, "Transport", key="Train")
             for m, amount in ((1, 1000), (2, 5000), (3, 900))]  # fmt: skip
     ops += [op(f"2026-0{m}-07", -500, "Restos & bars", key="Two months") for m in (2, 3)]
-    found = kpis.recurring(ops)
-    assert [(item.key, item.yearly) for item in found] == [("Filmo", 12024)]
+    found = kpis.recurring(ops, CATEGORIES)
+    assert [(item.key, item.yearly) for item in found] == [("Pass", 12024)]
+
+
+def test_recurring_direct_debits_may_vary():
+    def debit(day, amount, key):
+        return op(day, -amount, "À classer", "direct_debit", key)
+
+    ops = [debit(f"2026-0{m}-{day}", paid, "Two contracts")
+           for m in (1, 2, 3, 4) for day, paid in (("05", 2000), ("25", 1000))][:-1]  # fmt: skip
+    ops += [debit("2026-01-08", 2100, "New price"), debit("2026-03-08", 3900, "New price")]
+    ops += [debit("2026-04-08", 3900, "New price")]
+    ops += [debit("2026-01-09", 5000, "Stopped"), debit("2026-02-09", 5000, "Stopped")]
+    ops += [debit("2026-04-10", 700, "Only once")]
+    # A first payment that is out of line does not hide a subscription paid by card.
+    ops += [op(f"2026-0{m}-15", -paid, "Abonnements", key="Card")
+            for m, paid in ((1, 288), (2, 2279), (3, 2294), (4, 2225))]  # fmt: skip
+    found = {item.key: item.monthly for item in kpis.recurring(ops, CATEGORIES)}
+    assert found == {"Two contracts": 3000, "New price": 3900, "Card": 2279}
 
 
 def test_new_subscriptions_need_older_history():
@@ -70,7 +87,8 @@ def test_savings_held_elsewhere_are_not_spending():
     ops = [op(f"2026-0{m}-05", -40000, "Épargne", "direct_debit") for m in (1, 2, 3)]
     assert kpis.savings(ops) == 120000
     assert kpis.spending(ops) == kpis.fixed_spending(ops, CATEGORIES) == 0
-    assert kpis.recurring(ops) == []
+    assert kpis.recurring(ops, CATEGORIES) == []
+    assert kpis.savings_since_january(ops, "2026-02") == 80000
     withdrawal = op("2026-03-06", 10000, "Épargne", "transfer")
     assert kpis.savings([withdrawal]) == -10000
     moved = op("2026-03-07", -5000, "Épargne", "transfer", account="Livret A")

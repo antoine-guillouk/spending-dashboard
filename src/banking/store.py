@@ -3,7 +3,7 @@
 import sqlite3
 import tomllib
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from zipfile import BadZipFile
@@ -57,10 +57,14 @@ class Op:
 class Categories:
     fixed: list[str]
     variable: list[str]
+    families: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def spending(self) -> list[str]:
         return self.fixed + self.variable
+
+    def family(self, category: str) -> str:
+        return next((name for name, group in self.families.items() if category in group), "Autre")
 
 
 def load_categories(path: Path) -> Categories:

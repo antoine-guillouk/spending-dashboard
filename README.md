@@ -35,6 +35,7 @@ Chaque import envoie alors les marchands de carte encore inconnus. Le dashboard 
 - Le mois est celui de la date d'opération de la banque.
 - Un remboursement réduit sa catégorie. Un crédit non classé n'est compté nulle part.
 - Épargne = versements vers les livrets et opérations classées « Épargne » (assurance vie, PEA dans une autre banque), moins retraits. Ces dernières ne sont pas des dépenses.
+- Paiement récurrent = prélèvement vu au moins deux mois, paiement par carte d'une catégorie fixe vu au moins trois mois, ou autre paiement mensuel stable sur trois mois. Coût mensuel = médiane des trois derniers mois payés.
 - Fixe = catégories `fixed` de `categories.toml` et tous les prélèvements.
 
 ## Développement

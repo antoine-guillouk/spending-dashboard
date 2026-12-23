@@ -13,3 +13,13 @@ variable = [
     "Dons",
     "Autre",
 ]
+
+# Color families for the charts. Six at most: more colors stop being distinguishable.
+# A category outside every family is grey.
+[families]
+"Maison" = ["Logement", "Énergie & télécom", "Assurances"]
+"Quotidien" = ["Courses", "Santé"]
+"Sorties & loisirs" = ["Restos & bars", "Culture & loisirs", "Sport"]
+"Déplacements" = ["Transport", "Voyages"]
+"Shopping" = ["Shopping"]
+"Abonnements" = ["Abonnements"]

@@ -11,13 +11,18 @@ gatherUsageStats = false
 baseFontSize = 14
 
 [theme.light]
-primaryColor = "#3e63dd"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f3f3f1"
-textColor = "#17171a"
+primaryColor = "#1d4ed8"
+backgroundColor = "#f4f6fa"
+secondaryBackgroundColor = "#e9eef6"
+textColor = "#0f172a"
+borderColor = "#dbe2ec"
 
 [theme.dark]
-primaryColor = "#5b7cf0"
-backgroundColor = "#141417"
-secondaryBackgroundColor = "#1c1c20"
-textColor = "#f3f3f5"
+primaryColor = "#3b82f6"
+backgroundColor = "#0f172a"
+secondaryBackgroundColor = "#1f2940"
+textColor = "#f8fafc"
+borderColor = "#2b364f"
+
+[client]
+toolbarMode = "viewer"

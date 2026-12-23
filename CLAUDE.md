@@ -16,6 +16,7 @@ Mets `suivi.md` à jour après chaque étape terminée et avant de finir une ses
 - Captures d'écran et essais d'interface : dans une copie du projet avec des données fictives, jamais sur `data/`.
 - Seuls les marchands de paiements par carte peuvent partir au LLM. Ni virement, ni prélèvement, ni date, ni montant.
 - Code en anglais, interface et documentation en français. Montants en centimes entiers.
-- Interface en Streamlit et Altair natifs, sans HTML ni CSS injecté. Le rouge est réservé à un problème.
+- Interface en Streamlit et Altair natifs. Seul CSS admis : `STYLE` dans `app.py` (marge de page, fond des cartes).
+- Goûts d'Antoine : couleurs franches et opaques, jamais de barres transparentes ; affichage dense, peu de défilement. Une couleur par famille de catégories (`categories.toml`), rouge réservé à un problème.
 - Avant de conclure : `uv run ruff check && uv run ruff format --check && uv run pytest`.
 - Un changement de `.streamlit/config.toml` demande de relancer le serveur.

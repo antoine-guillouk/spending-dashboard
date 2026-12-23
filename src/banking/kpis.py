@@ -62,6 +62,10 @@ def savings(ops: list[Op]) -> int:
     return own - sum(op.amount for op in ops if op.category == SAVINGS and not op.internal)
 
 
+def savings_since_january(ops: list[Op], month: str) -> int:
+    return savings([op for op in ops if f"{month[:4]}-01" <= month_of(op.date) <= month])
+
+
 def savings_rate(ops: list[Op]) -> float | None:
     earned = income(ops)
     return savings(ops) / earned if earned > 0 else None
@@ -133,8 +137,13 @@ def _debits_by_key(ops: list[Op]) -> dict[str, list[Op]]:
     return groups
 
 
-def recurring(ops: list[Op]) -> list[Recurring]:
-    """Paid once a month for 3 months in a row or more, within 20% of the median, still active."""
+def recurring(ops: list[Op], categories: Categories) -> list[Recurring]:
+    """Regular payments that are still active.
+
+    Direct debits, and card payments in a fixed category, are regular by nature: their amount may
+    change and one creditor may hold several contracts. Anything else must be paid once a month for
+    3 months in a row, within 20% of the median.
+    """
     if not ops:
         return []
     last = _index(max(op.date for op in ops))
@@ -143,18 +152,28 @@ def recurring(ops: list[Op]) -> list[Recurring]:
         months = defaultdict(list)
         for op in group:
             months[_index(op.date)].append(op)
-        latest = max(months)
-        run = []
-        while len(months.get(latest - len(run), [])) == 1:
-            run.append(months[latest - len(run)][0])
-        if len(run) < 3 or latest < last - 1:
+        if max(months) < last - 1:
             continue
-        monthly = median(-op.amount for op in run)
-        if all(abs(-op.amount - monthly) <= 0.2 * monthly for op in run):
-            found.append(
-                Recurring(key, run[0].category, round(monthly), round(monthly * 12), run[-1].date)
-            )
+        if group[0].kind == DEBIT:
+            regular = len(months) >= 2
+        elif group[0].category in categories.fixed:
+            regular = len(months) >= 3
+        else:
+            regular = _steady(months)
+        if regular:
+            # The median of the last 3 months follows a new price without trusting a partial month.
+            totals = [-sum(op.amount for op in months[index]) for index in sorted(months)]
+            monthly = round(median(totals[-3:]))
+            since = min(op.date for op in group)
+            found.append(Recurring(key, group[0].category, monthly, monthly * 12, since))
     return sorted(found, key=lambda item: -item.yearly)
+
+
+def _steady(months: dict[int, list[Op]]) -> bool:
+    latest, run = max(months), []
+    while len(months.get(latest - len(run), [])) == 1:
+        run.append(-months[latest - len(run)][0].amount)
+    return len(run) >= 3 and all(abs(paid - median(run)) <= 0.2 * median(run) for paid in run)
 
 
 def new_subscriptions(ops: list[Op]) -> list[Op]:
