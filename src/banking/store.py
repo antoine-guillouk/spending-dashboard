@@ -12,6 +12,7 @@ from banking.parse import CARD, TRANSFER, parse_export
 
 UNFILED = "À classer"
 INCOME = "Revenus"
+SAVINGS = "Épargne"  # money moved to savings held outside the exported accounts
 INTERNAL_MAX_DAYS = 3
 
 SCHEMA = """
@@ -154,7 +155,7 @@ def load_operations(conn, categories: Categories) -> list[Op]:
         "SELECT o.*, k.category AS key_category FROM operations o"
         " LEFT JOIN key_categories k ON k.key = o.key ORDER BY o.date DESC, o.id"
     )
-    valid = {*categories.spending, INCOME}
+    valid = {*categories.spending, INCOME, SAVINGS}
     return [
         Op(
             id=row["id"],

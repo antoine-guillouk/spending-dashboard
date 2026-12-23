@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from statistics import median
 
 from banking.parse import CARD, DEBIT, TRANSFER, is_savings
-from banking.store import INCOME, UNFILED, Categories, Op
+from banking.store import INCOME, SAVINGS, UNFILED, Categories, Op
 
 NEW_DAYS = 60
 PROJECTION_FROM_DAY = 7
@@ -27,7 +27,7 @@ def spending_ops(ops: list[Op]) -> list[Op]:
         op
         for op in ops
         if not op.internal
-        and op.category != INCOME
+        and op.category not in (INCOME, SAVINGS)
         and not (op.category == UNFILED and op.amount > 0)
     ]
 
@@ -56,8 +56,10 @@ def income(ops: list[Op]) -> int:
 
 
 def savings(ops: list[Op]) -> int:
-    """Transfers into the savings accounts, minus withdrawals."""
-    return sum(op.amount for op in ops if is_savings(op.account) and op.kind == TRANSFER)
+    """Transfers into the savings accounts and to savings held elsewhere, minus withdrawals."""
+    own = sum(op.amount for op in ops if is_savings(op.account) and op.kind == TRANSFER)
+    # From a savings account to savings elsewhere, the two terms cancel out: nothing new is saved.
+    return own - sum(op.amount for op in ops if op.category == SAVINGS and not op.internal)
 
 
 def savings_rate(ops: list[Op]) -> float | None:
@@ -88,6 +90,25 @@ def days_in(month: str) -> int:
     return monthrange(*map(int, month.split("-")))[1]
 
 
+def previous_ops(
+    ops: list[Op], periods: list[tuple[str, date, date]], month: str
+) -> tuple[list[Op], str, int] | None:
+    """Same stretch of the month before, with that month and its last day compared.
+
+    A partial month is only comparable to the same days, and both must be fully covered.
+    """
+    covered = covered_days(periods, month)
+    previous = month_of(date.fromisoformat(f"{month}-01") - timedelta(days=1))
+    if not covered or covered != set(range(1, max(covered) + 1)):
+        return None
+    last = days_in(previous)
+    if len(covered) < days_in(month):
+        last = min(last, max(covered))
+    if not set(range(1, last + 1)) <= covered_days(periods, previous):
+        return None
+    return [op for op in in_month(ops, previous) if op.date.day <= last], previous, last
+
+
 def projection(spent: int, covered: set[int], month: str) -> int | None:
     """Spending at the end of the month at the current pace, None when it is too early."""
     if not covered or max(covered) < PROJECTION_FROM_DAY:
@@ -107,7 +128,7 @@ class Recurring:
 def _debits_by_key(ops: list[Op]) -> dict[str, list[Op]]:
     groups = defaultdict(list)
     for op in ops:
-        if op.key and op.amount < 0 and not op.internal:
+        if op.key and op.amount < 0 and not op.internal and op.category != SAVINGS:
             groups[op.key].append(op)
     return groups
 

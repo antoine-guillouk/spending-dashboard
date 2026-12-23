@@ -64,3 +64,35 @@ def test_new_subscriptions_need_older_history():
     assert kpis.new_subscriptions([recent]) == []
     old = op("2025-12-01", -500, "Restos & bars", key="Old")
     assert kpis.new_subscriptions([old, recent]) == [recent]
+
+
+def test_savings_held_elsewhere_are_not_spending():
+    ops = [op(f"2026-0{m}-05", -40000, "Épargne", "direct_debit") for m in (1, 2, 3)]
+    assert kpis.savings(ops) == 120000
+    assert kpis.spending(ops) == kpis.fixed_spending(ops, CATEGORIES) == 0
+    assert kpis.recurring(ops) == []
+    withdrawal = op("2026-03-06", 10000, "Épargne", "transfer")
+    assert kpis.savings([withdrawal]) == -10000
+    moved = op("2026-03-07", -5000, "Épargne", "transfer", account="Livret A")
+    assert kpis.savings([moved]) == 0
+
+
+def test_figures_agree_with_each_other():
+    assert sum(kpis.by_category(MARCH).values()) == kpis.spending(MARCH)
+    variable = [
+        op for op in MARCH if op.category not in CATEGORIES.fixed and op.kind != "direct_debit"
+    ]
+    assert kpis.fixed_spending(MARCH, CATEGORIES) + kpis.spending(variable) == kpis.spending(MARCH)
+
+
+def test_a_partial_month_is_compared_to_the_same_days():
+    early, late = op("2026-02-10", -100, "Transport"), op("2026-02-11", -900, "Transport")
+    february = ("Compte de Dépôt", date(2026, 2, 1), date(2026, 2, 28))
+    partial = ("Compte de Dépôt", date(2026, 3, 1), date(2026, 3, 10))
+    whole = ("Compte de Dépôt", date(2026, 3, 1), date(2026, 3, 31))
+    ops = [early, late]
+    assert kpis.previous_ops(ops, [february, partial], "2026-03") == ([early], "2026-02", 10)
+    assert kpis.previous_ops(ops, [february, whole], "2026-03") == (ops, "2026-02", 28)
+    assert kpis.previous_ops(ops, [partial], "2026-03") is None
+    gap = ("Compte de Dépôt", date(2026, 3, 5), date(2026, 3, 10))
+    assert kpis.previous_ops(ops, [february, gap], "2026-03") is None

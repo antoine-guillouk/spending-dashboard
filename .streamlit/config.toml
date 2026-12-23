@@ -6,3 +6,18 @@ showEmailPrompt = false
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+baseFontSize = 14
+
+[theme.light]
+primaryColor = "#3e63dd"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f3f1"
+textColor = "#17171a"
+
+[theme.dark]
+primaryColor = "#5b7cf0"
+backgroundColor = "#141417"
+secondaryBackgroundColor = "#1c1c20"
+textColor = "#f3f3f5"
