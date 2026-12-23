@@ -1,0 +1,53 @@
+from conftest import CHECKING, COFFEE, FILM
+
+from banking import store
+from banking.store import Categories
+
+CATEGORIES = Categories(fixed=["Logement"], variable=["Restos & bars", "Santé"])
+
+
+def test_overlapping_exports_keep_real_twins(march, export):
+    conn = store.connect(":memory:")
+    assert store.import_file(conn, march) == 8
+    assert store.import_file(conn, march) == 0
+    longer = export({CHECKING: ("1,00 €", [COFFEE, COFFEE, COFFEE, FILM])}, "b.xlsx")
+    assert store.import_file(conn, longer) == 1
+
+
+def test_only_own_transfers_are_internal(march):
+    conn = store.connect(":memory:")
+    store.import_file(conn, march)
+    internal = [op for op in store.load_operations(conn, CATEGORIES) if op.internal]
+    assert sorted(op.amount for op in internal) == [-50000, 50000]
+
+
+def test_choice_on_an_operation_wins_over_its_key(march):
+    conn = store.connect(":memory:")
+    store.import_file(conn, march)
+
+    def coffees():
+        ops = store.load_operations(conn, CATEGORIES)
+        return [op for op in ops if op.key == "CAFE BLEU LYON"]
+
+    store.file_operation(conn, coffees()[0], "Restos & bars", whole_key=True)
+    store.file_operation(conn, coffees()[0], "Santé", whole_key=False)
+    assert [op.category for op in coffees()] == ["Santé", "Restos & bars"]
+    store.remember_keys(conn, {"CAFE BLEU LYON": "Logement"})
+    assert coffees()[1].category == "Restos & bars"
+    renamed = Categories(fixed=[], variable=["Santé"])
+    ops = [op for op in store.load_operations(conn, renamed) if op.key == "CAFE BLEU LYON"]
+    assert ops[1].category == store.UNFILED
+
+
+def test_inbox_archives_good_files_and_keeps_bad_ones(tmp_path, march):
+    inbox, archive = tmp_path / "inbox", tmp_path / "archive"
+    inbox.mkdir()
+    archive.mkdir()
+    (archive / "ok.xlsx").write_bytes(b"older export")
+    march.rename(inbox / "ok.xlsx")
+    (inbox / "bad.xlsx").write_bytes(b"not a workbook")
+    report = store.import_inbox(store.connect(":memory:"), inbox, archive)
+    assert report["ok.xlsx"] == 8 and isinstance(report["bad.xlsx"], str)
+    assert [path.name for path in inbox.iterdir()] == ["bad.xlsx"]
+    assert (archive / "ok.xlsx").read_bytes() == b"older export"
+    assert (archive / "ok-1.xlsx").exists()

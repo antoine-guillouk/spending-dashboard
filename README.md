@@ -1,0 +1,45 @@
+# banking
+
+Dashboard local de suivi des dépenses, à partir des exports xlsx du Crédit Agricole.
+
+## Utilisation
+
+1. Sur le site du Crédit Agricole, exporte les opérations de tous tes comptes en xlsx. Commence par plusieurs mois : les récurrents demandent trois mois.
+2. Dépose le fichier dans `data/inbox/`. Les exports qui se chevauchent ne créent pas de doublons.
+3. Lance le dashboard et clique **Importer** :
+
+   ```sh
+   uv run streamlit run src/banking/app.py
+   ```
+
+4. Dans « À classer & récurrents », classe une fois les virements et prélèvements.
+
+## Classement par Claude (facultatif)
+
+Les appels passent par la gateway LLM de l'employeur (`GATEWAY` dans `categorize.py`). Ajoute sa clé dans le Trousseau (la commande la demande sans l'afficher) :
+
+```sh
+security add-generic-password -s banking -a anthropic-api-key -w
+```
+
+Chaque import envoie alors les marchands de carte encore inconnus. Le dashboard affiche la liste exacte avant l'envoi. Sans clé, tout se classe à la main.
+
+## Confidentialité
+
+- Seuls les noms de marchands des paiements par carte sont envoyés, avec la liste des catégories : ni date, ni montant, ni virement, ni prélèvement. Un nom de marchand peut être sensible, par exemple celui d'un médecin. La gateway de l'employeur peut journaliser ces noms.
+- Les données restent dans `data/`, hors git. Une sauvegarde Time Machine les contient.
+- Le serveur n'écoute que sur `127.0.0.1`.
+
+## Règles de calcul
+
+- Le mois est celui de la date d'opération de la banque.
+- Un remboursement réduit sa catégorie. Un crédit non classé n'est compté nulle part.
+- Épargne = versements vers les livrets moins retraits. Un virement vers une autre banque n'est pas reconnu comme épargne.
+- Fixe = catégories `fixed` de `categories.toml` et tous les prélèvements.
+
+## Développement
+
+```sh
+uv run pytest
+uv run ruff check && uv run ruff format --check
+```

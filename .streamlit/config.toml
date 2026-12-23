@@ -1,0 +1,8 @@
+[server]
+# Streamlit listens on every network interface by default.
+address = "127.0.0.1"
+# The first-run question blocks a launch without a keyboard.
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false

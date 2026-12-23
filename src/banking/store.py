@@ -1,0 +1,225 @@
+"""SQLite storage. Amounts are signed cents, dates are ISO text."""
+
+import sqlite3
+import tomllib
+from collections import Counter
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from zipfile import BadZipFile
+
+from banking.parse import CARD, TRANSFER, parse_export
+
+UNFILED = "À classer"
+INCOME = "Revenus"
+INTERNAL_MAX_DAYS = 3
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS operations (
+    id INTEGER PRIMARY KEY,
+    account TEXT NOT NULL,
+    date TEXT NOT NULL,
+    label TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    key TEXT,
+    category TEXT,
+    internal INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS key_categories (key TEXT PRIMARY KEY, category TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, amount INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS imports (
+    account TEXT NOT NULL,
+    start TEXT,
+    end TEXT,
+    balance INTEGER,
+    balance_date TEXT,
+    UNIQUE (account, start, end, balance_date)
+);
+"""
+
+
+@dataclass(frozen=True)
+class Op:
+    id: int
+    account: str
+    date: date
+    label: str
+    amount: int
+    kind: str
+    key: str | None
+    category: str
+    internal: bool
+
+
+@dataclass(frozen=True)
+class Categories:
+    fixed: list[str]
+    variable: list[str]
+
+    @property
+    def spending(self) -> list[str]:
+        return self.fixed + self.variable
+
+
+def load_categories(path: Path) -> Categories:
+    return Categories(**tomllib.loads(path.read_text()))
+
+
+def connect(path) -> sqlite3.Connection:
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def import_file(conn: sqlite3.Connection, path: Path) -> int:
+    """Add the operations the database does not have yet, and return how many."""
+    accounts = parse_export(path)
+    added = 0
+    with conn:
+        for account in accounts:
+            conn.execute(
+                "INSERT OR REPLACE INTO imports VALUES (?, ?, ?, ?, ?)",
+                (
+                    account.name,
+                    account.start and account.start.isoformat(),
+                    account.end and account.end.isoformat(),
+                    account.balance,
+                    account.balance_date and account.balance_date.isoformat(),
+                ),
+            )
+            # Two identical purchases on one day are both real, so compare counts, not presence.
+            seen = Counter()
+            for op in account.operations:
+                identity = (account.name, op.date.isoformat(), op.label, op.amount)
+                seen[identity] += 1
+                stored = conn.execute(
+                    "SELECT count(*) FROM operations"
+                    " WHERE account = ? AND date = ? AND label = ? AND amount = ?",
+                    identity,
+                ).fetchone()[0]
+                if stored < seen[identity]:
+                    conn.execute(
+                        "INSERT INTO operations (account, date, label, amount, kind, key)"
+                        " VALUES (?, ?, ?, ?, ?, ?)",
+                        (*identity, op.kind, op.key),
+                    )
+                    added += 1
+        _pair_internal_transfers(conn)
+    return added
+
+
+def import_inbox(conn: sqlite3.Connection, inbox: Path, archive: Path) -> dict[str, int | str]:
+    """Import every export of the inbox. A failed file stays there, with its error."""
+    report = {}
+    for path in sorted(inbox.glob("*.xlsx")):
+        if path.name.startswith("~$"):  # Excel lock file
+            continue
+        try:
+            report[path.name] = import_file(conn, path)
+        except (ValueError, KeyError, OSError, BadZipFile) as error:
+            report[path.name] = str(error)
+            continue
+        target, copy = archive / path.name, 1
+        while target.exists():
+            target = archive / f"{path.stem}-{copy}{path.suffix}"
+            copy += 1
+        path.rename(target)
+    return report
+
+
+def _pair_internal_transfers(conn) -> None:
+    # The holder's name proves nothing: it is also in transfers from the health insurer.
+    rows = conn.execute(
+        "SELECT id, account, date, amount FROM operations WHERE kind = ? AND internal = 0",
+        (TRANSFER,),
+    ).fetchall()
+    pairs = []
+    for out in rows:
+        for back in rows:
+            if out["amount"] < 0 and back["amount"] == -out["amount"]:
+                gap = abs((date.fromisoformat(out["date"]) - date.fromisoformat(back["date"])).days)
+                if out["account"] != back["account"] and gap <= INTERNAL_MAX_DAYS:
+                    pairs.append((gap, out["id"], back["id"]))
+    paired = set()
+    for _, out, back in sorted(pairs):
+        if out not in paired and back not in paired:
+            paired |= {out, back}
+    conn.executemany("UPDATE operations SET internal = 1 WHERE id = ?", [(i,) for i in paired])
+
+
+def load_operations(conn, categories: Categories) -> list[Op]:
+    rows = conn.execute(
+        "SELECT o.*, k.category AS key_category FROM operations o"
+        " LEFT JOIN key_categories k ON k.key = o.key ORDER BY o.date DESC, o.id"
+    )
+    valid = {*categories.spending, INCOME}
+    return [
+        Op(
+            id=row["id"],
+            account=row["account"],
+            date=date.fromisoformat(row["date"]),
+            label=row["label"],
+            amount=row["amount"],
+            kind=row["kind"],
+            key=row["key"],
+            category=next(
+                (c for c in (row["category"], row["key_category"]) if c in valid), UNFILED
+            ),
+            internal=bool(row["internal"]),
+        )
+        for row in rows
+    ]
+
+
+def unknown_card_labels(conn) -> dict[str, str]:
+    """One label for each card merchant that has never been filed."""
+    rows = conn.execute(
+        "SELECT o.key, min(o.label) AS label FROM operations o"
+        " LEFT JOIN key_categories k ON k.key = o.key"
+        " WHERE o.kind = ? AND k.key IS NULL AND o.category IS NULL"
+        " GROUP BY o.key ORDER BY o.key",
+        (CARD,),
+    )
+    return {row["key"]: row["label"] for row in rows}
+
+
+def remember_keys(conn, found: dict[str, str]) -> None:
+    """Keep categories found by the model, never over a choice already made."""
+    with conn:
+        conn.executemany("INSERT OR IGNORE INTO key_categories VALUES (?, ?)", found.items())
+
+
+def file_operation(conn, op: Op, category: str, whole_key: bool) -> None:
+    with conn:
+        if whole_key and op.key:
+            conn.execute("INSERT OR REPLACE INTO key_categories VALUES (?, ?)", (op.key, category))
+            conn.execute("UPDATE operations SET category = NULL WHERE id = ?", (op.id,))
+        else:
+            conn.execute("UPDATE operations SET category = ? WHERE id = ?", (category, op.id))
+
+
+def load_budgets(conn) -> dict[str, int]:
+    return {row["category"]: row["amount"] for row in conn.execute("SELECT * FROM budgets")}
+
+
+def save_budgets(conn, budgets: dict[str, int]) -> None:
+    with conn:
+        conn.execute("DELETE FROM budgets")
+        conn.executemany("INSERT INTO budgets VALUES (?, ?)", budgets.items())
+
+
+def load_periods(conn) -> list[tuple[str, date, date]]:
+    rows = conn.execute("SELECT account, start, end FROM imports WHERE start IS NOT NULL")
+    return [
+        (r["account"], date.fromisoformat(r["start"]), date.fromisoformat(r["end"])) for r in rows
+    ]
+
+
+def latest_balances(conn) -> dict[str, tuple[int, date]]:
+    rows = conn.execute(
+        "SELECT account, balance, balance_date FROM imports"
+        " WHERE balance IS NOT NULL ORDER BY balance_date"
+    )
+    return {r["account"]: (r["balance"], date.fromisoformat(r["balance_date"])) for r in rows}

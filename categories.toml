@@ -1,0 +1,15 @@
+# Edit freely, then reload the dashboard. Operations filed under a removed or renamed
+# category go back to "À classer".
+fixed = ["Logement", "Énergie & télécom", "Assurances", "Abonnements"]
+variable = [
+    "Courses",
+    "Restos & bars",
+    "Transport",
+    "Voyages",
+    "Santé",
+    "Shopping",
+    "Culture & loisirs",
+    "Sport",
+    "Dons",
+    "Autre",
+]

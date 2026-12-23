@@ -1,0 +1,66 @@
+from datetime import date
+
+from banking import kpis
+from banking.store import Categories, Op
+
+CATEGORIES = Categories(fixed=["Logement", "Abonnements"], variable=["Restos & bars", "Transport"])
+
+
+def op(day, amount, category, kind="card", key="K", account="Compte de Dépôt", internal=False):
+    return Op(0, account, date.fromisoformat(day), "x", amount, kind, key, category, internal)
+
+
+MARCH = [
+    op("2026-03-02", -5000, "Restos & bars"),
+    op("2026-03-03", 1200, "Restos & bars", "transfer", None),
+    op("2026-03-04", -8000, "Transport", "direct_debit"),
+    op("2026-03-05", -80000, "Logement", "direct_debit"),
+    op("2026-03-06", -700, "À classer"),
+    op("2026-03-07", 2000, "À classer", "transfer", None),
+    op("2026-03-08", -50000, "À classer", "transfer", account="LDD", internal=True),
+    op("2026-03-08", 50000, "À classer", "transfer", internal=True),
+]
+
+
+def test_spending_nets_refunds_and_skips_internal_transfers():
+    assert kpis.by_category(MARCH) == {
+        "Restos & bars": 3800, "Transport": 8000, "Logement": 80000, "À classer": 700,
+    }  # fmt: skip
+    assert kpis.spending(MARCH) == 92500
+    assert kpis.fixed_spending(MARCH, CATEGORIES) == 88000
+    assert len(kpis.unfiled(MARCH)) == 2
+
+
+def test_savings_rate_needs_income():
+    assert kpis.savings(MARCH) == -50000
+    assert kpis.savings_rate(MARCH) is None
+    paid = [*MARCH, op("2026-03-28", 200000, "Revenus", "transfer")]
+    assert kpis.savings_rate(paid) == -0.25
+
+
+def test_projection_follows_the_export_and_not_today():
+    periods = [
+        ("Compte de Dépôt", date(2026, 3, 1), date(2026, 3, 8)),
+        ("Compte de Dépôt", date(2026, 3, 5), date(2026, 3, 10)),
+        ("LDD", date(2026, 3, 1), date(2026, 3, 31)),
+    ]
+    covered = kpis.covered_days(periods, "2026-03")
+    assert covered == set(range(1, 11))
+    assert kpis.projection(10000, covered, "2026-03") == 31000
+    assert kpis.projection(10000, {1, 2, 3}, "2026-03") is None
+
+
+def test_recurring_needs_three_steady_months():
+    ops = [op(f"2026-0{m}-05", -1000 - m, "Abonnements", key="Filmo") for m in (1, 2, 3)]
+    ops += [op(f"2026-0{m}-06", -amount, "Transport", key="Train")
+            for m, amount in ((1, 1000), (2, 5000), (3, 900))]  # fmt: skip
+    ops += [op(f"2026-0{m}-07", -500, "Restos & bars", key="Two months") for m in (2, 3)]
+    found = kpis.recurring(ops)
+    assert [(item.key, item.yearly) for item in found] == [("Filmo", 12024)]
+
+
+def test_new_subscriptions_need_older_history():
+    recent = op("2026-03-05", -999, "Abonnements", key="Filmo")
+    assert kpis.new_subscriptions([recent]) == []
+    old = op("2025-12-01", -500, "Restos & bars", key="Old")
+    assert kpis.new_subscriptions([old, recent]) == [recent]
