@@ -77,3 +77,24 @@ def test_old_wero_keys_are_removed_but_their_category_stays(tmp_path):
         (None, store.UNFILED),
         ("WERONIKA", store.UNFILED),
     ]
+
+
+def test_only_unconfirmed_card_keys_are_filed_by_the_model(march):
+    conn = store.connect(":memory:")
+    store.import_file(conn, march)
+    store.remember_keys(conn, {"CAFE BLEU LYON": "Restos & bars", "Filmo": "Santé"})
+
+    def ops(key):
+        return [op for op in store.load_operations(conn, CATEGORIES) if op.key == key]
+
+    assert [op.by_model for op in ops("CAFE BLEU LYON")] == [True, True]
+    store.file_operation(conn, ops("CAFE BLEU LYON")[0], "Santé", whole_key=False)
+    assert [op.by_model for op in ops("CAFE BLEU LYON")] == [False, True]
+    store.file_operation(conn, ops("Filmo")[0], "Santé", whole_key=True)
+    assert not ops("Filmo")[0].by_model
+    conn.execute("DELETE FROM corrected_keys")  # card filed before tracking
+    assert ops("Filmo")[0].by_model
+    rent = ops("1 Rue Exemple")[0]
+    store.file_operation(conn, rent, "Logement", whole_key=True)
+    conn.execute("DELETE FROM corrected_keys")  # the model never files a direct debit
+    assert not ops("1 Rue Exemple")[0].by_model

@@ -52,6 +52,7 @@ class Op:
     key: str | None
     category: str
     internal: bool
+    by_model: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,8 +173,9 @@ def _pair_internal_transfers(conn) -> None:
 
 def load_operations(conn, categories: Categories) -> list[Op]:
     rows = conn.execute(
-        "SELECT o.*, k.category AS key_category FROM operations o"
-        " LEFT JOIN key_categories k ON k.key = o.key ORDER BY o.date DESC, o.id"
+        "SELECT o.*, k.category AS key_category, c.key IS NOT NULL AS corrected FROM operations o"
+        " LEFT JOIN key_categories k ON k.key = o.key"
+        " LEFT JOIN corrected_keys c ON c.key = o.key ORDER BY o.date DESC, o.id"
     )
     valid = {*categories.spending, INCOME, SAVINGS}
     return [
@@ -189,6 +191,11 @@ def load_operations(conn, categories: Categories) -> list[Op]:
                 (c for c in (row["category"], row["key_category"]) if c in valid), UNFILED
             ),
             internal=bool(row["internal"]),
+            # The model only files card merchants, and never a single operation.
+            by_model=row["kind"] == CARD
+            and row["category"] not in valid
+            and row["key_category"] in valid
+            and not row["corrected"],
         )
         for row in rows
     ]

@@ -462,20 +462,24 @@ def filing(conn, ops, categories) -> None:
     frame = pd.DataFrame(
         [
             (op.date, op.label.split("\n")[0], op.amount / 100,
-             None if op.category == UNFILED else op.category, op.key is not None)
+             None if op.category == UNFILED else op.category,
+             None if op.category == UNFILED else "Modèle" if op.by_model else "Moi",
+             op.key is not None)
             for op in shown
         ],
-        columns=["Date", "Libellé", "Montant", "Catégorie", "Toutes"],
+        columns=["Date", "Libellé", "Montant", "Catégorie", "Classé par", "Toutes"],
     )  # fmt: skip
     # No key on the editor: its edits would then follow the row number to another operation.
     with st.form("filing"):
         edited = st.data_editor(
             frame,
             hide_index=True,
-            disabled=["Date", "Libellé", "Montant"],
+            disabled=["Date", "Libellé", "Montant", "Classé par"],
             column_config={
                 "Date": DAY,
                 "Montant": EUROS,
+                # Hidden when it would be empty on every line.
+                "Classé par": None if all(op.category == UNFILED for op in shown) else "Classé par",
                 "Catégorie": st.column_config.SelectboxColumn(
                     options=[*categories.spending, INCOME, SAVINGS]
                 ),
