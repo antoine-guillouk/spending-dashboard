@@ -7,6 +7,7 @@ import pytest
 
 from banking import store
 from banking.categorize import CategorizeError, categorize
+from banking.store import Categories
 
 CATEGORIES = ["Restos & bars", "Abonnements"]
 
@@ -31,7 +32,7 @@ def test_only_card_merchants_are_sent(march):
     client = FakeClient(
         [{"number": 0, "category": "Restos & bars"}, {"number": 7, "category": "x"}]
     )
-    found = categorize(store.unknown_card_labels(conn), CATEGORIES, client)
+    found = categorize(store.unknown_card_labels(conn), CATEGORIES, client=client)
     assert found == {"CAFE BLEU LYON": "Restos & bars"}
     assert client.sent["messages"] == [
         {"role": "user", "content": "0. CAFE BLEU LYON\n1. FILMS COM PARIS (Filmo)"}
@@ -41,9 +42,25 @@ def test_only_card_merchants_are_sent(march):
         assert private not in sent
 
 
+def test_corrections_are_sent_as_examples(march):
+    conn = store.connect(":memory:")
+    store.import_file(conn, march)
+    # A direct debit filed by hand, and a category that no longer exists, stay on the Mac.
+    store.remember_keys(conn, {"CAFE BLEU LYON": "Abonnements", "1 Rue Exemple": "Abonnements"})
+    ops = store.load_operations(conn, Categories(fixed=["Abonnements"], variable=["Restos & bars"]))
+    coffee = next(op for op in ops if op.key == "CAFE BLEU LYON")
+    store.file_operation(conn, coffee, "Restos & bars", whole_key=True)
+    client = FakeClient()
+    examples = [*store.filed_card_labels(conn), (coffee.label, "Ancienne")]
+    categorize(store.unknown_card_labels(conn), CATEGORIES, examples, client)
+    assert client.sent["messages"][0]["content"] == (
+        "Déjà classés :\nCAFE BLEU LYON → Restos & bars\n\nÀ classer :\n0. FILMS COM PARIS (Filmo)"
+    )
+
+
 def test_other_labels_are_refused():
     with pytest.raises(ValueError):
-        categorize({"Agence": "Prélèvement - Agence - Loyer"}, CATEGORIES, FakeClient())
+        categorize({"Agence": "Prélèvement - Agence - Loyer"}, CATEGORIES, client=FakeClient())
 
 
 @pytest.mark.parametrize(
@@ -56,4 +73,4 @@ def test_other_labels_are_refused():
 def test_failures_are_reported(client):
     label = "Paiement par carte - X0000 CAFE BLEU LYON   04/03"
     with pytest.raises(CategorizeError):
-        categorize({"CAFE BLEU LYON": label}, CATEGORIES, client)
+        categorize({"CAFE BLEU LYON": label}, CATEGORIES, client=client)

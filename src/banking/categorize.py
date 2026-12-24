@@ -18,7 +18,9 @@ SYSTEM = (
     "Classe chaque libellé de paiement par carte dans la catégorie de dépense la plus probable. "
     "Un libellé est souvent tronqué et peut finir par une ville ; le nom entre parenthèses, "
     "s'il existe, est le nom du commerce. Réponds pour chaque numéro. "
-    "Si le commerce n'est pas identifiable, choisis « Autre »."
+    "Si le commerce n'est pas identifiable, choisis « Autre ». "
+    "Les commerces déjà classés, s'il y en a, montrent les choix de l'utilisateur : suis-les pour "
+    "un commerce de la même enseigne ou du même type, même si tu aurais choisi autrement."
 )
 
 
@@ -50,12 +52,28 @@ def merchant_text(label: str) -> str:
     return f"{raw} ({clean})" if clean else raw
 
 
-def categorize(labels: dict[str, str], categories: list[str], client=None) -> dict[str, str]:
-    """Map each key of `labels` (key -> card label) to a category."""
+def example_text(label: str, category: str) -> str:
+    return f"{merchant_text(label)} → {category}"
+
+
+def categorize(
+    labels: dict[str, str],
+    categories: list[str],
+    examples: list[tuple[str, str]] = (),
+    client=None,
+) -> dict[str, str]:
+    """Map each key of `labels` (key -> card label) to a category.
+
+    `examples` are the (card label, category) already filed: they carry the corrections made by
+    hand over to similar merchants.
+    """
     if not labels:
         return {}
     keys = list(labels)
     lines = [f"{number}. {merchant_text(labels[key])}" for number, key in enumerate(keys)]
+    known = [example_text(*example) for example in examples if example[1] in categories]
+    if known:
+        lines = ["Déjà classés :", *known, "", "À classer :", *lines]
     item = {
         "type": "object",
         "properties": {

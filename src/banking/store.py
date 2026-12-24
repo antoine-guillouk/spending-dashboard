@@ -190,6 +190,16 @@ def unknown_card_labels(conn) -> dict[str, str]:
     return {row["key"]: row["label"] for row in rows}
 
 
+def filed_card_labels(conn) -> list[tuple[str, str]]:
+    """One (label, category) for each card merchant filed by the model or by hand."""
+    rows = conn.execute(
+        "SELECT min(o.label) AS label, k.category FROM operations o"
+        " JOIN key_categories k ON k.key = o.key WHERE o.kind = ? GROUP BY k.key ORDER BY k.key",
+        (CARD,),
+    )
+    return [(row["label"], row["category"]) for row in rows]
+
+
 def remember_keys(conn, found: dict[str, str]) -> None:
     """Keep categories found by the model, never over a choice already made."""
     with conn:
