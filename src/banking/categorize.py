@@ -65,6 +65,7 @@ def example_lines(filed: list[tuple[str, str, bool]], categories: list[str]) -> 
 def categorize(
     labels: dict[str, str],
     categories: list[str],
+    *,
     client=None,
     examples: tuple[str, ...] | list[str] = (),
 ) -> dict[str, str]:

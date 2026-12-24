@@ -325,6 +325,7 @@ def operations(shown) -> None:
         if not shown:
             box.caption("Aucune opération trouvée dans ce mois et cette catégorie.")
             return
+        box.caption(f"{len(shown)} résultat(s)")
     table = pd.DataFrame(
         [
             (op.date, short_label(op), op.amount / 100,
@@ -455,7 +456,8 @@ def filing(conn, ops, categories) -> None:
         "« Toutes » applique la catégorie à toutes les opérations du même marchand ou créancier, "
         "passées et futures. Un Wero se classe toujours seul. Pour un remboursement, choisis la "
         "catégorie à réduire. « Épargne » sert aux versements vers une autre banque ou une "
-        "assurance vie : ils ne comptent pas en dépenses."
+        "assurance vie : ils ne comptent pas en dépenses. Enregistre avant de changer la recherche ou "
+        "le filtre, sinon les choix en cours sont perdus."
     )
     frame = pd.DataFrame(
         [
@@ -465,6 +467,7 @@ def filing(conn, ops, categories) -> None:
         ],
         columns=["Date", "Libellé", "Montant", "Catégorie", "Toutes"],
     )  # fmt: skip
+    # No key on the editor: its edits would then follow the row number to another operation.
     with st.form("filing"):
         edited = st.data_editor(
             frame,

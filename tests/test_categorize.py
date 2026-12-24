@@ -58,9 +58,11 @@ def test_only_corrections_are_marked_as_choices_of_the_user(march):
     ]
     assert example_lines([(coffee.label, "Ancienne", True)], CATEGORIES) == []
     client = FakeClient()
-    categorize({"CAFE BLEU LYON": coffee.label}, CATEGORIES, client, examples[1:])
+    new = {"NEW": "Paiement par carte - X0000 BAR ROUGE   05/03"}
+    categorize(new, CATEGORIES, client=client, examples=examples)
     assert client.sent["messages"][0]["content"] == (
-        "Déjà classés :\nFILMS COM PARIS (Filmo) → Abonnements\n\nÀ classer :\n0. CAFE BLEU LYON"
+        "Déjà classés :\nCAFE BLEU LYON → Restos & bars (choix de l'utilisateur)\n"
+        "FILMS COM PARIS (Filmo) → Abonnements\n\nÀ classer :\n0. BAR ROUGE"
     )
 
 
