@@ -1,14 +1,16 @@
 """Streamlit dashboard. Run with `uv run streamlit run src/banking/app.py`."""
 
+from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 
-from banking import kpis, store
+from banking import charts, kpis, store
 from banking.categorize import CategorizeError, categorize, merchant_text
+from banking.charts import euros, month_name, theme
+from banking.kpis import OVER, SOON
 from banking.parse import CARD
 from banking.store import INCOME, SAVINGS, UNFILED
 
@@ -16,45 +18,23 @@ ROOT = Path(__file__).parents[2]
 DATA = ROOT / "data"
 INBOX, ARCHIVE = DATA / "inbox", DATA / "archive"
 
-DARK = st.context.theme.type == "dark"
-INK, PANEL, SOFT, OTHER = (
-    ("#f8fafc", "#192134", "#2b364f", "#7c8aa0")
-    if DARK
-    else ("#0f172a", "#ffffff", "#e3e8f0", "#94a3b8")
-)
-IN, OUT, BAD = ("#00a888", "#e76624", "#ef4444") if DARK else ("#00b894", "#f47230", "#dc2626")
-FAMILIES = (
-    ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#9887ef"]
-    if DARK
-    else ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2"]
-)
 # Streamlit has no setting for the page padding or the fill of a card.
 STYLE = f"""<style>
 [data-testid="stMainBlockContainer"] {{ padding-top: 4rem; padding-bottom: 2rem; }}
-[data-testid="stMetric"], [class*="st-key-card-"] {{ background: {PANEL}; }}
+[data-testid="stMetric"], [class*="st-key-card-"] {{ background: {theme().panel}; }}
 </style>"""
 EUROS = st.column_config.NumberColumn(format="euro")
 DAY = st.column_config.DateColumn(format="DD/MM/YYYY")
-AXIS = alt.Axis(
-    labelExpr="replace(format(datum.value, ',.0f'), /,/g, '\u202f') + ' €'",
-    tickCount=5,
-    gridColor=SOFT,
-    domain=False,
-)
-MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin"]
-MONTHS += ["juil.", "août", "sept.", "oct.", "nov.", "déc."]
-TABS = ["Vue d'ensemble", "Dépenses", "Budgets", "À classer & récurrents"]
+TABS = OVERVIEW, SPENDING, RECURRING, BUDGETS, FILING = [
+    "Vue d'ensemble",
+    "Dépenses",
+    "Récurrents",
+    "Budgets",
+    "À classer",
+]
+LEFT_OVER = "Reste du mois"
+MOVEMENTS = 7
 EVERYTHING = "Toutes les catégories"
-OVER, SOON = "⚠ Dépassé", "Dépassement prévu"
-
-
-def euros(cents: int, digits: int = 2) -> str:
-    return f"{cents / 100:,.{digits}f} €".replace(",", "\u202f").replace(".", ",")
-
-
-def month_name(month: str) -> str:
-    year, number = month.split("-")
-    return f"{MONTHS[int(number) - 1]} {year}"
 
 
 def card(name: str, title: str, parent=st):
@@ -63,148 +43,32 @@ def card(name: str, title: str, parent=st):
     return box
 
 
-def family_colors(categories) -> dict[str, str]:
-    return {**dict(zip(categories.families, FAMILIES, strict=False)), "Autre": OTHER}
+def clickable(box, name: str, chart, on_pick, context: tuple, description: str) -> None:
+    """Show a chart where a click on a bar or its band calls `on_pick` with the value."""
+    # The context in the key drops the last click, so the same bar can be clicked again later.
+    key = "-".join((name, *context))
+
+    def picked() -> None:
+        # A mark that belongs to no value, such as the limit of a budget, gives an empty value.
+        for value in (v for point in st.session_state[key].selection.pick for v in point.values()):
+            if value:
+                on_pick(value)
+
+    box.altair_chart(chart, key=key, on_select=picked, alt=description)
 
 
-def finish(chart: alt.LayerChart, height) -> alt.LayerChart:
-    return chart.properties(height=height, background="transparent")
+def month_card(parent, name: str, title: str, chart, month: str, description: str) -> None:
+    clickable(card(name, title, parent), name, chart, pick_month, (month,), description)
 
 
-def ranked_bars(rows: list[tuple], name: str, colors: dict[str, str]) -> alt.LayerChart:
-    """Bars with the amount beside them. A row is (label, cents, family, text, limit or None)."""
-    frame = pd.DataFrame(rows, columns=[name, "Cents", "Famille", "Texte", "Limite"])
-    frame["Valeur"], frame["Plafond"] = frame["Cents"] / 100, frame["Limite"].astype(float) / 100
-    frame["Montant"] = frame["Cents"].map(euros)
-    frame["Budget"] = [
-        "sans plafond" if pd.isna(cents) else euros(int(cents)) for cents in frame["Limite"]
-    ]
-    # The text starts after the bar or the limit mark, whichever is longer.
-    frame["Bout"] = frame[["Valeur", "Plafond"]].max(axis=1).clip(lower=0)
-    room = [min(frame["Valeur"].min(), 0), max(frame["Bout"].max(), 1) * 1.35]
-    limited = frame["Limite"].notna().any()
-    base = alt.Chart(frame).encode(
-        y=alt.Y(
-            name,
-            sort=None,
-            title=None,
-            axis=alt.Axis(labelLimit=170, labelColor=INK, domain=False, ticks=False),
-        ),
-        tooltip=[name, "Montant", *(["Budget"] if limited else [])],
-    )
-    scale = alt.Scale(domain=room, nice=False)
-    layers = [
-        base.mark_bar(cornerRadiusEnd=3, size=13).encode(
-            x=alt.X("Valeur", axis=None, scale=scale),
-            color=alt.Color(
-                "Famille",
-                legend=None,
-                scale=alt.Scale(domain=list(colors), range=list(colors.values())),
-            ),
-        ),
-        base.mark_text(align="left", dx=7, color=INK).encode(
-            x=alt.X("Bout", scale=scale), text="Texte"
-        ),
-    ]
-    if limited:
-        mark = base.mark_tick(color=INK, size=19, thickness=2)
-        layers.append(mark.encode(x=alt.X("Plafond", scale=scale)))
-    return finish(alt.layer(*layers), alt.Step(22))
+def pick_month(month: str) -> None:
+    st.session_state["month"] = month
 
 
-def month_axis(history: pd.DataFrame) -> tuple[dict[str, str], alt.X]:
-    """Short month labels. The second line gives the year, or says that the month is partial."""
-    labels = {}
-    for index, (name, partial) in enumerate(zip(history["Mois"], history["Partiel"], strict=True)):
-        short, year = month_name(name).split()
-        second = "partiel" if partial else year if index == 0 or name.endswith("-01") else ""
-        labels[name] = f"{short}|{second}"
-    axis = alt.Axis(labelAngle=0, labelExpr="split(datum.label, '|')", labelColor=INK, ticks=False)
-    scale = alt.Scale(paddingInner=0.3, paddingOuter=0.15)
-    return labels, alt.X("Nom", sort=list(labels.values()), title=None, axis=axis, scale=scale)
-
-
-def month_band(labels: dict[str, str], x: alt.X, month: str) -> alt.Chart:
-    """A band behind the selected month: every bar keeps its full color."""
-    return (
-        alt.Chart(pd.DataFrame({"Nom": [labels[name] for name in labels if name == month]}))
-        .mark_rect(color=SOFT, cornerRadius=4)
-        .encode(x=x)
-    )
-
-
-def monthly_bars(flows: pd.DataFrame, history, colors, month, stacked=False, limit=None):
-    """Bars per month for flows of (Mois, Flux, Cents), side by side or stacked."""
-    labels, x = month_axis(history)
-    flows = flows.assign(
-        Nom=flows["Mois"].map(labels),
-        Période=flows["Mois"].map(month_name),
-        Valeur=flows["Cents"] / 100,
-        Montant=flows["Cents"].map(euros),
-        Ordre=flows["Flux"].map({name: rank for rank, name in enumerate(colors)}),
-    )
-    legend = alt.Legend(orient="top", labelColor=INK, columns=4) if len(colors) > 1 else None
-    bars = (
-        alt.Chart(flows)
-        .mark_bar(cornerRadiusEnd=0 if stacked else 3)
-        .encode(
-            x=x,
-            y=alt.Y("Valeur", title=None, axis=AXIS),
-            color=alt.Color(
-                "Flux",
-                title=None,
-                legend=legend,
-                scale=alt.Scale(domain=list(colors), range=list(colors.values())),
-            ),
-            tooltip=["Période", "Flux", "Montant"],
-        )
-    )
-    if stacked:
-        # A thin gap in the card color keeps neighbouring segments apart.
-        bars = bars.mark_bar(stroke=PANEL, strokeWidth=1).encode(order="Ordre")
-    elif len(colors) > 1:
-        bars = bars.encode(xOffset=alt.XOffset("Flux", sort=list(colors)))
-    layers = [month_band(labels, x, month), bars]
-    if limit is not None:
-        line = alt.Chart(pd.DataFrame({"Valeur": [limit / 100], "Budget": [euros(limit)]}))
-        layers.append(
-            line.mark_rule(color=INK, strokeWidth=2, strokeDash=[5, 4]).encode(
-                y="Valeur", tooltip="Budget"
-            )
-        )
-    return finish(alt.layer(*layers), 270)
-
-
-def savings_chart(history: pd.DataFrame, month: str) -> alt.LayerChart:
-    """Savings of each month, red below zero, and the running total since January."""
-    labels, x = month_axis(history)
-    frame = history.assign(
-        Nom=history["Mois"].map(labels),
-        Période=history["Mois"].map(month_name),
-        Année=history["Mois"].str[:4],
-        Valeur=history["Épargne"] / 100,
-        Total=history["Cumul"] / 100,
-        Montant=history["Épargne"].map(euros),
-        Cumulé=history["Cumul"].map(euros),
-        Texte=history["Cumul"].map(lambda cents: euros(cents, 0)),
-    )
-    tooltip = ["Période", "Montant", alt.Tooltip("Cumulé", title="Cumul depuis janvier")]
-    base = alt.Chart(frame).encode(x=x, tooltip=tooltip)
-    y = alt.Y("Valeur", title=None, axis=AXIS)
-    sign = alt.condition("datum.Valeur < 0", alt.value(BAD), alt.value(IN))
-    total = alt.Y("Total")
-    return finish(
-        alt.layer(
-            month_band(labels, x, month),
-            base.mark_bar(cornerRadiusEnd=3).encode(y=y, color=sign),
-            base.mark_line(color=INK, strokeWidth=2).encode(y=total, detail="Année"),
-            base.mark_point(color=INK, fill=INK, size=28, opacity=1).encode(y=total),
-            alt.Chart(frame.tail(1))
-            .mark_text(color=INK, dy=-13, fontWeight="bold")
-            .encode(x=x, y=total, text="Texte"),
-        ),
-        270,
-    )
+def pick_category(category: str) -> None:
+    """A second click on the same category shows everything again."""
+    same = st.session_state["category"] == category
+    st.session_state["category"] = EVERYTHING if same else category
 
 
 def run_import(conn, categories) -> None:
@@ -227,141 +91,202 @@ def run_import(conn, categories) -> None:
     st.rerun()
 
 
-def overview(month_ops, previous, history, month, categories, balances) -> None:
+def comparison(previous) -> str | None:
+    """What the changes are measured against."""
+    if not previous:
+        return None
+    _, name, last = previous
+    days = f" (1-{last})" if last < kpis.days_in(name) else ""
+    return f"vs {month_name(name).split()[0]}{days}"
+
+
+def overview_tiles(month_ops, previous, categories) -> None:
     def figures(ops):
         spent, fixed = kpis.spending(ops), kpis.fixed_spending(ops, categories)
-        return [kpis.income(ops), spent, kpis.savings(ops), fixed, spent - fixed]
+        return [
+            kpis.income(ops),
+            spent,
+            kpis.left_over(ops),
+            kpis.savings(ops),
+            fixed,
+            spent - fixed,
+        ]
 
     rate = kpis.savings_rate(month_ops)
-    names = [
-        "Revenus",
-        "Dépenses",
-        "Épargne nette" + ("" if rate is None else f" · {rate:.0%} des revenus"),
-        "Fixe",
-        "Variable",
-    ]
-    helps = [
-        None,
-        None,
-        (
-            "Versements vers les livrets et opérations classées « Épargne », moins retraits. "
-            "Le taux demande un revenu dans le mois."
-        ),
-        "Catégories fixes et tous les prélèvements.",
-        None,
-    ]
+    left_over = kpis.left_over(month_ops)
+    sign = "red" if left_over < 0 else "green" if left_over else None
+    # Name, color of the value, color of the change, help.
     # Spending more is bad news, but the fixed and variable parts are only descriptive.
-    colors = ["normal", "inverse", "normal", "off", "off"]
-    before, against = [None] * 5, None
-    if previous:
-        ops, name, last = previous
-        before = figures(ops)
-        against = f"vs {month_name(name).split()[0]}"
-        if last < kpis.days_in(name):
-            against += f" (1-{last})"
-    for column, name, amount, old, color, info in zip(
-        st.columns(5), names, figures(month_ops), before, colors, helps, strict=True
+    tiles = [
+        ("Revenus", None, "normal", None),
+        ("Dépenses", None, "inverse", None),
+        (
+            LEFT_OVER,
+            sign,
+            "normal",
+            "Revenus moins dépenses, avant l'épargne. Un crédit à classer n'est pas encore compté.",
+        ),
+        (
+            "Épargne nette" + ("" if rate is None else f" · {rate:.0%}"),
+            None,
+            "normal",
+            (
+                "Versements vers les livrets et opérations classées « Épargne », moins retraits. "
+                "Le pourcentage est la part des revenus du mois."
+            ),
+        ),
+        ("Fixe", None, "off", "Catégories fixes et tous les prélèvements."),
+        ("Variable", None, "off", None),
+    ]
+    before = figures(previous[0]) if previous else [None] * len(tiles)
+    for column, (name, hue, color, info), amount, old in zip(
+        st.columns(len(tiles)), tiles, figures(month_ops), before, strict=True
     ):
         # Streamlit reads the direction of the change from an ASCII minus sign.
         column.metric(
             name,
-            euros(amount),
+            f":{hue}[{euros(amount)}]" if hue else euros(amount),
             None if old is None else euros(amount - old),
             delta_color="off" if amount == old else color,
             delta_arrow="off" if amount == old else "auto",
-            delta_description=against,
+            delta_description=comparison(previous),
             help=info,
             border=True,
             height="stretch",
         )
 
+
+def overview(month_ops, previous, history, month, categories, balances) -> None:
+    overview_tiles(month_ops, previous, categories)
     if len(history) < 2:
         st.caption("Les tendances apparaîtront à partir de deux mois importés.")
+        accounts(card("accounts", "Comptes"), balances)
     else:
-        left, right = st.columns(2)
+        main_side, side = st.columns([3, 1])
         flows = history.melt(["Mois"], ["Revenus", "Dépenses"], "Flux", "Cents")
-        card("flows", "Revenus et dépenses", left).altair_chart(
-            monthly_bars(flows, history, {"Revenus": IN, "Dépenses": OUT}, month),
-            alt="Revenus et dépenses de chaque mois",
+        hues = {"Revenus": theme().income, "Dépenses": theme().spending}
+        month_card(
+            main_side,
+            "flows",
+            "Revenus et dépenses",
+            charts.monthly_bars(flows, history, hues, month),
+            month,
+            "Revenus et dépenses de chaque mois",
         )
-        card(
-            "savings", "Épargne nette par mois · courbe : cumul depuis janvier", right
-        ).altair_chart(
-            savings_chart(history, month), alt="Épargne nette de chaque mois et cumul de l'année"
+        left, right = main_side.columns(2)
+        month_card(
+            left,
+            "left-over",
+            f"{LEFT_OVER} · revenus − dépenses",
+            charts.signed_bars(history, LEFT_OVER, month),
+            month,
+            "Revenus moins dépenses de chaque mois",
         )
-
-    for column, (account, (amount, day)) in zip(
-        st.columns(max(len(balances), 1)), balances.items(), strict=False
-    ):
-        column.metric(f"{account} · solde au {day:%d/%m/%Y}", euros(amount), border=True)
+        month_card(
+            right,
+            "savings",
+            "Épargne nette · courbe : cumul annuel",
+            charts.signed_bars(history, "Épargne", month, running="Cumul"),
+            month,
+            "Épargne nette de chaque mois et cumul de l'année",
+        )
+        movements(side, month_ops, previous)
+        accounts(card("accounts", "Comptes", side), balances)
 
     with st.expander("Voir les chiffres"):
-        table = history.drop(columns="Partiel").iloc[::-1]
-        # Real dates, so that sorting the column follows the calendar.
-        table["Mois"] = pd.to_datetime(table["Mois"] + "-01")
-        amounts = ["Revenus", "Dépenses", "Épargne", "Cumul"]
-        table[amounts] /= 100
-        month_column = st.column_config.DateColumn(format="MM/YYYY")
-        cumul = st.column_config.NumberColumn("Épargne depuis janvier", format="euro")
-        columns = {"Mois": month_column, **dict.fromkeys(amounts, EUROS), "Cumul": cumul}
-        st.dataframe(table, hide_index=True, column_config=columns, height="content")
+        history_table(history)
 
 
-def spending(ops, month_ops, history, month, saved, categories) -> None:
-    colors = family_colors(categories)
-    chosen = st.selectbox(
+def history_table(history) -> None:
+    table = history.drop(columns="Partiel").iloc[::-1]
+    # Real dates, so that sorting the column follows the calendar.
+    table["Mois"] = pd.to_datetime(table["Mois"] + "-01")
+    amounts = ["Revenus", "Dépenses", LEFT_OVER, "Épargne", "Cumul"]
+    table[amounts] /= 100
+    month_column = st.column_config.DateColumn(format="MM/YYYY")
+    cumul = st.column_config.NumberColumn("Épargne depuis janvier", format="euro")
+    columns = {"Mois": month_column, **dict.fromkeys(amounts, EUROS), "Cumul": cumul}
+    st.dataframe(table, hide_index=True, column_config=columns, height="content")
+
+
+def movements(parent, month_ops, previous) -> None:
+    if not previous:
+        card("movements", "Ce qui a bougé", parent).caption("Pas de mois précédent comparable.")
+        return
+    box = card("movements", f"Ce qui a bougé · {comparison(previous)}", parent)
+    if changes := kpis.changes(month_ops, previous[0])[:MOVEMENTS]:
+        box.altair_chart(charts.movement_bars(changes), alt="Écarts de dépenses par catégorie")
+    else:
+        box.caption("Aucun écart.")
+
+
+def accounts(box, balances) -> None:
+    for account, (amount, day) in balances.items():
+        box.metric(f"{account} · au {day:%d/%m}", euros(amount))
+
+
+def spending(ops, month_ops, periods, month, history, saved, categories) -> None:
+    colors = charts.family_colors(categories.families)
+    listing, detail = st.columns([2, 3])
+    box = card("categories", "Par catégorie · trait : plafond", listing)
+    chosen = box.selectbox(
         "Catégorie",
         [EVERYTHING, *categories.spending, UNFILED],
-        help="Filtre l'évolution, les marchands et les opérations.",
+        key="category",
+        label_visibility="collapsed",
+        help="Clique aussi sur une barre pour voir son détail.",
     )
     every = chosen == EVERYTHING
-    shown = month_ops if every else [op for op in month_ops if op.category == chosen]
-
-    left, right = st.columns(2)
-    box = card("categories", "Par catégorie · trait : plafond", left)
-    totals = sorted(kpis.by_category(month_ops).items(), key=lambda item: -item[1])
-    whole = sum(cents for _, cents in totals)
-    if totals:
-        rows = []
-        for name, cents in totals:
-            limit = saved.get(name) if name in categories.variable else None
-            text = euros(cents, 0) + (f" · {cents / whole:.0%}" if whole > 0 else "")
-            if limit is not None and cents > limit:
-                text += f" · {OVER.lower()}"
-            rows.append((name, cents, categories.family(name), text, limit))
-        box.altair_chart(
-            ranked_bars(rows, "Catégorie", colors), alt="Dépenses du mois par catégorie"
+    if totals := kpis.by_category(month_ops):
+        clickable(
+            box,
+            "categories",
+            charts.ranked_bars(
+                category_rows(totals, saved, categories),
+                "Catégorie",
+                colors,
+                chosen,
+                clickable=True,
+            ),
+            pick_category,
+            (month, chosen),
+            "Dépenses du mois par catégorie",
         )
     else:
         box.caption("Aucune dépense ce mois-ci.")
 
-    box = card("trend", "Évolution" if every else f"Évolution · {chosen}", right)
+    scoped = ops if every else [op for op in ops if op.category == chosen]
+    shown = kpis.in_month(scoped, month)
+    limit = saved.get(chosen) if chosen in categories.variable else None
+
+    box = card("trend", f"Évolution · {chosen}", detail)
     if len(history) < 2:
         box.caption("L'évolution apparaîtra à partir de deux mois importés.")
     else:
-        flows = []
-        for name in history["Mois"]:
-            by_flow = dict.fromkeys(colors, 0) if every else {chosen: 0}
-            for category, cents in kpis.by_category(kpis.in_month(ops, name)).items():
-                if every:
-                    by_flow[categories.family(category)] += cents
-                elif category == chosen:
-                    by_flow[chosen] = cents
-            flows += [(name, flow, cents) for flow, cents in by_flow.items()]
-        frame = pd.DataFrame(flows, columns=["Mois", "Flux", "Cents"])
         hues = colors if every else {chosen: colors[categories.family(chosen)]}
-        limit = saved.get(chosen) if chosen in categories.variable else None
-        box.altair_chart(
-            monthly_bars(frame, history, hues, month, stacked=every, limit=limit),
-            alt="Dépenses de chaque mois",
+        flow_of = categories.family if every else lambda _: chosen
+        rows = kpis.monthly_flows(scoped, history["Mois"], list(hues), flow_of)
+        frame = pd.DataFrame(rows, columns=["Mois", "Flux", "Cents"])
+        clickable(
+            box,
+            "trend",
+            charts.monthly_bars(frame, history, hues, month, stacked=every, limit=limit),
+            pick_month,
+            (month, chosen),
+            "Dépenses de chaque mois",
         )
+    pace = {month_name(name): totals for name, totals in kpis.pace(scoped, periods, month).items()}
+    card("pace", "Rythme du mois · dépenses cumulées par jour", detail).altair_chart(
+        charts.pace_lines(pace, limit), alt="Dépenses cumulées par jour"
+    )
 
-    left, right = st.columns([2, 3])
-    box = card("merchants", "Top marchands (carte)", left)
+    box = card("merchants", "Top marchands (carte)", listing)
     if merchants := kpis.top_merchants(shown):
         family = {op.key: categories.family(op.category) for op in shown if op.key}
         rows = [(key, cents, family[key], euros(cents), None) for key, cents in merchants]
-        box.altair_chart(ranked_bars(rows, "Marchand", colors), alt="Dépenses du mois par marchand")
+        box.altair_chart(
+            charts.ranked_bars(rows, "Marchand", colors), alt="Dépenses du mois par marchand"
+        )
     else:
         box.caption("Aucun paiement par carte.")
     table = pd.DataFrame(
@@ -372,7 +297,7 @@ def spending(ops, month_ops, history, month, saved, categories) -> None:
         ],
         columns=["Date", "Libellé", "Montant", "Catégorie", "Compte"],
     )  # fmt: skip
-    card("operations", f"Opérations · {len(shown)}", right).dataframe(
+    card("operations", f"Opérations · {len(shown)}").dataframe(
         table,
         hide_index=True,
         height="content" if len(shown) < 8 else 280,
@@ -380,74 +305,47 @@ def spending(ops, month_ops, history, month, saved, categories) -> None:
     )
 
 
+def category_rows(totals, saved, categories) -> list[tuple]:
+    """Rows of `ranked_bars`, the largest category first."""
+    whole = sum(totals.values())
+    rows = []
+    for name, cents in sorted(totals.items(), key=lambda item: -item[1]):
+        limit = saved.get(name) if name in categories.variable else None
+        text = euros(cents, 0) + (f" · {cents / whole:.0%}" if whole > 0 else "")
+        if limit is not None and cents > limit:
+            text += f" · {OVER.lower()}"
+        rows.append((name, cents, categories.family(name), text, limit))
+    return rows
+
+
 def short_label(op) -> str:
     """The merchant is enough for a card payment: the rest of the label is the same everywhere."""
     return op.key if op.kind == CARD and op.key else op.label.split("\n")[0]
 
 
-def budget_rows(month_ops, month, covered, saved, categories) -> list[tuple]:
-    """(category, limit, spent, projection, state) in cents for each variable category."""
-    spent = kpis.by_category(month_ops)
-    complete = len(covered) == kpis.days_in(month)
-    rows = []
-    for category in categories.variable:
-        limit, real = saved.get(category), spent.get(category, 0)
-        ahead = real if complete else kpis.projection(real, covered, month)
-        # Text beside the numbers, so the state never depends on a color.
-        state = "Sans plafond"
-        if limit is not None:
-            state = "Dans le budget"
-            if real > limit:
-                state = OVER
-            elif ahead is not None and ahead > limit:
-                state = SOON
-        rows.append((category, limit, real, ahead, state))
-    return rows
-
-
-def budget_bars(rows: list[tuple]) -> alt.LayerChart:
-    """Bullet graph: pale bar for the limit, thin bar for the spending, tick for the projection."""
-    frame = pd.DataFrame(rows, columns=["Catégorie", "Plafond", "Réel", "Projection", "État"])
-    for column in ("Plafond", "Réel", "Projection"):
-        frame[f"{column} €"] = [
-            "—" if pd.isna(cents) else euros(int(cents)) for cents in frame[column]
-        ]
-        frame[column] = frame[column].astype(float) / 100
-    base = alt.Chart(frame).encode(
-        y=alt.Y(
-            "Catégorie",
-            sort=None,
-            title=None,
-            axis=alt.Axis(labelLimit=200, labelColor=INK, domain=False, ticks=False),
-        ),
-        tooltip=["Catégorie", "Plafond €", "Réel €", "Projection €", "État"],
-    )
-    over = alt.condition("datum['Réel'] > datum['Plafond']", alt.value(BAD), alt.value(IN))
-    return finish(
-        alt.layer(
-            base.mark_bar(color=SOFT, size=18, cornerRadiusEnd=3).encode(
-                x=alt.X("Plafond", title=None, axis=AXIS)
-            ),
-            base.mark_bar(size=8, cornerRadiusEnd=3).encode(x="Réel", color=over),
-            base.mark_tick(color=INK, size=18, thickness=2).encode(x="Projection"),
-        ),
-        alt.Step(28),
-    )
-
-
 def budgets(conn, rows) -> None:
-    if limited := [row for row in rows if row[1] is not None]:
-        card("budgets", "Fond clair : plafond · barre : réel · trait : projection").altair_chart(
-            budget_bars(limited), alt="Dépenses du mois par rapport aux plafonds"
+    limited = [row for row in rows if row.limit is not None]
+    if limited:
+        st.caption(
+            "Vert : dépensé · gris : projection à ce rythme, à partir du "
+            f"{kpis.PROJECTION_FROM_DAY} · rouge : au-delà du "
+            "plafond · trait : plafond"
         )
-    frame = pd.DataFrame(rows, columns=["Catégorie", "Plafond", "Réel", "Projection", "État"])
-    amounts = ["Plafond", "Réel", "Projection"]
-    frame[amounts] = frame[amounts].astype(float) / 100
-    st.caption(
-        "Plafonds mensuels des catégories variables. La projection prolonge le rythme des jours "
-        "couverts par l'export ; elle apparaît à partir du 7."
-    )
-    with st.form("budgets"):
+        # The budgets with a problem come first, then the closest to their limit.
+        urgency = [OVER, SOON]
+        limited.sort(
+            key=lambda row: (
+                urgency.index(row.state) if row.state in urgency else len(urgency),
+                -row.spent / max(row.limit, 1),
+            )
+        )
+        for start in range(0, len(limited), 3):
+            for column, row in zip(st.columns(3), limited[start : start + 3], strict=False):
+                budget_tile(column, row)
+    with st.expander("Modifier les plafonds", expanded=not limited), st.form("budgets"):
+        frame = pd.DataFrame(rows, columns=["Catégorie", "Plafond", "Réel", "Projection", "État"])
+        amounts = ["Plafond", "Réel", "Projection"]
+        frame[amounts] = frame[amounts].astype(float) / 100
         edited = st.data_editor(
             frame,
             hide_index=True,
@@ -464,6 +362,20 @@ def budgets(conn, rows) -> None:
             pairs = zip(limits["Catégorie"], limits["Plafond"], strict=True)
             store.save_budgets(conn, {name: round(limit * 100) for name, limit in pairs})
             st.rerun()
+
+
+def budget_tile(column, row: kpis.Budget) -> None:
+    category, limit, spent, ahead, state = row
+    box = column.container(border=True, key=f"card-budget-{category}")
+    color = {OVER: "red", SOON: "orange"}.get(state, "green")
+    box.markdown(f"**{category}** :{color}-badge[{state}]")
+    box.subheader(f"{euros(spent, 0)} :small[sur {euros(limit, 0)}]", anchor=False)
+    box.altair_chart(charts.gauge(spent, limit, ahead), alt=f"{category} : {state}")
+    left = limit - spent
+    text = f"Reste {euros(left, 0)}" if left >= 0 else f"Dépassé de {euros(-left, 0)}"
+    if ahead is not None and ahead != spent:
+        text += f" · projection {euros(ahead, 0)}"
+    box.caption(text)
 
 
 def filing(conn, ops, categories) -> None:
@@ -516,34 +428,84 @@ def filing(conn, ops, categories) -> None:
             st.rerun()
 
 
-def subscriptions(ops, months, categories) -> None:
+def recurring(ops, history, month, categories) -> None:
     found = kpis.recurring(ops, categories)
-    box = card("recurring", f"Paiements récurrents · {len(found)}")
-    if found:
-        left, right = box.columns(2)
-        left.metric("Par mois", euros(sum(r.monthly for r in found)))
-        right.metric("Par an", euros(sum(r.yearly for r in found)))
-        table = pd.DataFrame(
-            [(r.key, r.category, r.monthly / 100, r.yearly / 100, r.since) for r in found],
-            columns=["Marchand", "Catégorie", "Par mois", "Par an", "Depuis"],
-        )
-        columns = {"Par mois": EUROS, "Par an": EUROS, "Depuis": DAY}
-        box.dataframe(table, hide_index=True, column_config=columns, height="content")
-        box.caption(
-            "Prélèvements, abonnements et paiements mensuels stables encore actifs. "
-            "Par mois : médiane des trois derniers mois payés. « Depuis » part du premier import."
-        )
-    elif len(months) < 3:
-        box.caption("La détection demande au moins trois mois importés.")
-    else:
-        box.caption("Aucun paiement récurrent détecté.")
-    if new := kpis.new_subscriptions(ops):
-        rows = [(op.key, op.date, -op.amount / 100) for op in new]
-        table = pd.DataFrame(rows, columns=["Marchand", "Premier paiement", "Montant"])
-        columns = {"Montant": EUROS, "Premier paiement": DAY}
-        card("new", "Nouveaux depuis 60 jours").dataframe(
-            table, hide_index=True, column_config=columns, height="content"
-        )
+    if not found:
+        if len(history) < 3:
+            st.caption("La détection demande au moins trois mois importés.")
+        else:
+            st.caption("Aucun paiement récurrent détecté.")
+        new_payments(st, ops)
+        return
+
+    figures, share, calendar = st.columns([1, 1.4, 2.6])
+    for label, value in (
+        ("Paiements récurrents", len(found)),
+        ("Par mois", euros(sum(r.monthly for r in found))),
+        ("Par an", euros(sum(r.yearly for r in found))),
+    ):
+        figures.metric(label, value, border=True, height="stretch")
+
+    totals = Counter()
+    for r in found:
+        totals[categories.family(r.category)] += r.monthly
+    card("recurring-share", "Coût mensuel par famille", share).altair_chart(
+        charts.share_ring(dict(totals.most_common()), charts.family_colors(categories.families)),
+        alt="Part de chaque famille dans le coût mensuel",
+    )
+
+    paid = kpis.debits_by_key(ops)
+    days = defaultdict(list)
+    for r in found:
+        for op in kpis.in_month(paid[r.key], month):
+            days[op.date].append((r.key, -op.amount))
+    card("calendar", f"Calendrier des paiements · {month_name(month)}", calendar).altair_chart(
+        charts.payment_calendar(month, days), alt="Jours des paiements récurrents du mois"
+    )
+
+    listing, side = st.columns([3, 1])
+    table = pd.DataFrame(
+        [
+            (
+                r.key,
+                r.category,
+                [-sum(op.amount for op in kpis.in_month(paid[r.key], name)) / 100
+                 for name in history["Mois"]],
+                r.monthly / 100,
+                r.yearly / 100,
+                r.since,
+            )
+            for r in found
+        ],
+        columns=["Marchand", "Catégorie", "12 derniers mois", "Par mois", "Par an", "Depuis"],
+    )  # fmt: skip
+    box = card("recurring", "Détail", listing)
+    box.dataframe(
+        table,
+        hide_index=True,
+        height="content",
+        column_config={
+            "12 derniers mois": st.column_config.BarChartColumn(y_min=0),
+            "Par mois": EUROS,
+            "Par an": EUROS,
+            "Depuis": DAY,
+        },
+    )
+    box.caption(
+        "Prélèvements, abonnements et paiements mensuels stables encore actifs, quel que soit le "
+        "mois choisi. Par mois : médiane des trois derniers mois payés. « Depuis » part du premier "
+        "import."
+    )
+    new_payments(side, ops)
+
+
+def new_payments(parent, ops) -> None:
+    box = card("new", f"Nouveaux depuis {kpis.NEW_DAYS} jours", parent)
+    new = kpis.new_subscriptions(ops)
+    for op in new:
+        box.metric(f"{op.key} · {op.date:%d/%m}", euros(-op.amount))
+    if not new:
+        box.caption("Aucun nouveau paiement.")
 
 
 def main() -> None:
@@ -565,8 +527,14 @@ def page(conn, categories) -> None:
     title.markdown("## Mes dépenses")
     month = None
     if months:
+        if "messages" in st.session_state:  # an import just ran: show the latest month
+            st.session_state["month"] = months[-1]
         month = middle.selectbox(
-            "Mois", months[::-1], format_func=month_name, label_visibility="collapsed"
+            "Mois",
+            months[::-1],
+            format_func=month_name,
+            label_visibility="collapsed",
+            key="month",
         )
     if right.button("Importer", type="primary", width="stretch"):
         run_import(conn, categories)
@@ -584,7 +552,7 @@ def page(conn, categories) -> None:
     periods = store.load_periods(conn)
     covered = kpis.covered_days(periods, month)
     saved = store.load_budgets(conn)
-    limits = budget_rows(month_ops, month, covered, saved, categories)
+    limits = kpis.budget_rows(month_ops, month, covered, saved, categories)
     status(month_ops, covered, month, limits)
 
     history = pd.DataFrame(
@@ -594,25 +562,27 @@ def page(conn, categories) -> None:
                 len(kpis.covered_days(periods, name)) < kpis.days_in(name),
                 kpis.income(found),
                 kpis.spending(found),
+                kpis.left_over(found),
                 kpis.savings(found),
                 kpis.savings_since_january(ops, name),
             )
             for name in months[-12:]
             for found in [kpis.in_month(ops, name)]
         ],
-        columns=["Mois", "Partiel", "Revenus", "Dépenses", "Épargne", "Cumul"],
+        columns=["Mois", "Partiel", "Revenus", "Dépenses", LEFT_OVER, "Épargne", "Cumul"],
     )
-    tabs = st.tabs(TABS, key="tab", on_change="rerun")
-    with tabs[0]:
+    tabs = dict(zip(TABS, st.tabs(TABS, key="tab", on_change="rerun"), strict=True))
+    with tabs[OVERVIEW]:
         previous = kpis.previous_ops(ops, periods, month)
         overview(month_ops, previous, history, month, categories, store.latest_balances(conn))
-    with tabs[1]:
-        spending(ops, month_ops, history, month, saved, categories)
-    with tabs[2]:
+    with tabs[SPENDING]:
+        spending(ops, month_ops, periods, month, history, saved, categories)
+    with tabs[RECURRING]:
+        recurring(ops, history, month, categories)
+    with tabs[BUDGETS]:
         budgets(conn, limits)
-    with tabs[3]:
+    with tabs[FILING]:
         filing(conn, ops, categories)
-        subscriptions(ops, months, categories)
 
 
 def show_tab(name: str) -> None:
@@ -622,7 +592,7 @@ def show_tab(name: str) -> None:
 def status(month_ops, covered, month, limits) -> None:
     """One line for what needs attention, with its action beside it."""
     partial, pending = len(covered) < kpis.days_in(month), kpis.unfiled(month_ops)
-    late = {state: [row[0] for row in limits if row[4] == state] for state in (OVER, SOON)}
+    late = {state: [row.category for row in limits if row.state == state] for state in (OVER, SOON)}
     if not partial and not pending and not any(late.values()):
         return
     with st.container(horizontal=True, vertical_alignment="center"):
@@ -633,7 +603,7 @@ def status(month_ops, covered, month, limits) -> None:
                 f"{len(pending)} à classer",
                 icon=":material/label:",
                 on_click=show_tab,
-                args=(TABS[3],),
+                args=(FILING,),
                 help=f"{euros(debits)} de débits, comptés en dépenses, et {euros(credits)} de "
                 "crédits, pas encore comptés.",
             )
@@ -644,7 +614,7 @@ def status(month_ops, covered, month, limits) -> None:
                     key=f"late-{icon}",
                     icon=f":material/{icon}:",
                     on_click=show_tab,
-                    args=(TABS[2],),
+                    args=(BUDGETS,),
                 )
         if partial:
             st.badge(

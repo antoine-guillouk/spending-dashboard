@@ -4,13 +4,17 @@ from calendar import monthrange
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import accumulate
 from statistics import median
+from typing import NamedTuple
 
 from banking.parse import CARD, DEBIT, TRANSFER, is_savings
 from banking.store import INCOME, SAVINGS, UNFILED, Categories, Op
 
 NEW_DAYS = 60
 PROJECTION_FROM_DAY = 7
+# Shown beside the numbers, so the state of a budget never depends on a color.
+OVER, SOON, WITHIN, UNLIMITED = "⚠ Dépassé", "Dépassement prévu", "Dans le budget", "Sans plafond"
 
 
 def month_of(day: date) -> str:
@@ -19,6 +23,10 @@ def month_of(day: date) -> str:
 
 def in_month(ops: list[Op], month: str) -> list[Op]:
     return [op for op in ops if month_of(op.date) == month]
+
+
+def month_before(month: str) -> str:
+    return month_of(date.fromisoformat(f"{month}-01") - timedelta(days=1))
 
 
 def spending_ops(ops: list[Op]) -> list[Op]:
@@ -43,6 +51,32 @@ def by_category(ops: list[Op]) -> dict[str, int]:
     return dict(totals)
 
 
+def monthly_flows(ops: list[Op], months, flows: list[str], flow_of) -> list[tuple[str, str, int]]:
+    """(month, flow, spending) for each month and flow. `flow_of` gives the flow of a category."""
+    rows = []
+    for month in months:
+        totals = dict.fromkeys(flows, 0)
+        for category, cents in by_category(in_month(ops, month)).items():
+            totals[flow_of(category)] += cents
+        rows += [(month, flow, cents) for flow, cents in totals.items()]
+    return rows
+
+
+def changes(ops: list[Op], before: list[Op]) -> list[tuple[str, int]]:
+    """Change of spending per category between two stretches, the largest first."""
+    now, then = by_category(ops), by_category(before)
+    moved = [(name, now.get(name, 0) - then.get(name, 0)) for name in {*now, *then}]
+    return sorted((item for item in moved if item[1]), key=lambda item: (-abs(item[1]), item[0]))
+
+
+def running_spending(ops: list[Op], last: int) -> list[int]:
+    """Spending since the first day of the month, for each day up to `last`."""
+    by_day = defaultdict(int)
+    for op in spending_ops(ops):
+        by_day[op.date.day] -= op.amount
+    return list(accumulate(by_day[day] for day in range(1, last + 1)))
+
+
 def top_merchants(ops: list[Op], limit: int = 10) -> list[tuple[str, int]]:
     totals = defaultdict(int)
     for op in spending_ops(ops):
@@ -53,6 +87,11 @@ def top_merchants(ops: list[Op], limit: int = 10) -> list[tuple[str, int]]:
 
 def income(ops: list[Op]) -> int:
     return sum(op.amount for op in ops if op.category == INCOME and not op.internal)
+
+
+def left_over(ops: list[Op]) -> int:
+    """What is left of the income after spending. Savings are not deducted."""
+    return income(ops) - spending(ops)
 
 
 def savings(ops: list[Op]) -> int:
@@ -102,7 +141,7 @@ def previous_ops(
     A partial month is only comparable to the same days, and both must be fully covered.
     """
     covered = covered_days(periods, month)
-    previous = month_of(date.fromisoformat(f"{month}-01") - timedelta(days=1))
+    previous = month_before(month)
     if not covered or covered != set(range(1, max(covered) + 1)):
         return None
     last = days_in(previous)
@@ -120,6 +159,50 @@ def projection(spent: int, covered: set[int], month: str) -> int | None:
     return round(spent / len(covered) * days_in(month))
 
 
+class Budget(NamedTuple):
+    category: str
+    limit: int | None
+    spent: int
+    ahead: int | None
+    state: str
+
+
+def budget_rows(
+    month_ops: list[Op],
+    month: str,
+    covered: set[int],
+    saved: dict[str, int],
+    categories: Categories,
+) -> list[Budget]:
+    """Limit, spending and projection of each variable category."""
+    totals = by_category(month_ops)
+    complete = len(covered) == days_in(month)
+    rows = []
+    for category in categories.variable:
+        limit, spent = saved.get(category), totals.get(category, 0)
+        ahead = spent if complete else projection(spent, covered, month)
+        if limit is None:
+            state = UNLIMITED
+        elif spent > limit:
+            state = OVER
+        elif ahead is not None and ahead > limit:
+            state = SOON
+        else:
+            state = WITHIN
+        rows.append(Budget(category, limit, spent, ahead, state))
+    return rows
+
+
+def pace(ops: list[Op], periods: list[tuple[str, date, date]], month: str) -> dict[str, list[int]]:
+    """Running spending of the month up to its last known day, and of the month before if whole."""
+    before = month_before(month)
+    last = max(covered_days(periods, month), default=days_in(month))
+    series = {month: running_spending(in_month(ops, month), last)}
+    if len(covered_days(periods, before)) == days_in(before):
+        series[before] = running_spending(in_month(ops, before), days_in(before))
+    return series
+
+
 @dataclass(frozen=True)
 class Recurring:
     key: str
@@ -129,7 +212,7 @@ class Recurring:
     since: date
 
 
-def _debits_by_key(ops: list[Op]) -> dict[str, list[Op]]:
+def debits_by_key(ops: list[Op]) -> dict[str, list[Op]]:
     groups = defaultdict(list)
     for op in ops:
         if op.key and op.amount < 0 and not op.internal and op.category != SAVINGS:
@@ -148,7 +231,7 @@ def recurring(ops: list[Op], categories: Categories) -> list[Recurring]:
         return []
     last = _index(max(op.date for op in ops))
     found = []
-    for key, group in _debits_by_key(ops).items():
+    for key, group in debits_by_key(ops).items():
         months = defaultdict(list)
         for op in group:
             months[_index(op.date)].append(op)
@@ -183,7 +266,7 @@ def new_subscriptions(ops: list[Op]) -> list[Op]:
     limit = max(op.date for op in ops) - timedelta(days=NEW_DAYS)
     if min(op.date for op in ops) >= limit:
         return []  # not enough history to call anything new
-    firsts = [min(group, key=lambda op: op.date) for group in _debits_by_key(ops).values()]
+    firsts = [min(group, key=lambda op: op.date) for group in debits_by_key(ops).values()]
     return [
         op
         for op in firsts

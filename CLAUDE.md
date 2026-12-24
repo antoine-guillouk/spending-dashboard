@@ -16,7 +16,9 @@ Mets `suivi.md` à jour après chaque étape terminée et avant de finir une ses
 - Captures d'écran et essais d'interface : dans une copie du projet avec des données fictives, jamais sur `data/`.
 - Seuls les marchands de paiements par carte peuvent partir au LLM. Ni virement, ni prélèvement, ni date, ni montant.
 - Code en anglais, interface et documentation en français. Montants en centimes entiers.
-- Interface en Streamlit et Altair natifs. Seul CSS admis : `STYLE` dans `app.py` (marge de page, fond des cartes).
-- Goûts d'Antoine : couleurs franches et opaques, jamais de barres transparentes ; affichage dense, peu de défilement. Une couleur par famille de catégories (`categories.toml`), rouge réservé à un problème.
+- Pages dans `app.py`, graphiques dans `charts.py`, calculs dans `kpis.py`. Interface en Streamlit et Altair natifs. Seul CSS admis : `STYLE` dans `app.py` (marge de page, fond des cartes).
+- Goûts d'Antoine : couleurs franches et opaques, jamais de barres transparentes ; affichage dense, peu de défilement. Une mise en page propre à chaque onglet, sans trou ni même graphique partout. Une couleur par famille de catégories (`categories.toml`), rouge réservé à un problème.
 - Avant de conclure : `uv run ruff check && uv run ruff format --check && uv run pytest`.
+- Après chaque étape de code, avant de conclure : relecture par un agent neuf (outil Agent, pas un fork), sur une copie hors du projet (`git archive HEAD` commité, puis les fichiers modifiés par-dessus) sans `CLAUDE.md`, `suivi.md` ni `data/`. Dans le projet, ces deux fichiers se chargent tout seuls et biaisent la relecture. Le prompt donne seulement le chemin de la copie et la commande du diff. Il cherche les bugs et le code spaghetti (doublons, fonctions trop longues, responsabilités mêlées). Corrige ce qui est fondé, puis relance les vérifications.
+- Commite en local sur `main` après chaque étape vérifiée, sans demander. Pas de dépôt distant, pas de push.
 - Un changement de `.streamlit/config.toml` demande de relancer le serveur.

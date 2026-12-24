@@ -12,7 +12,9 @@ Dashboard local de suivi des dépenses, à partir des exports xlsx du Crédit Ag
    uv run streamlit run src/banking/app.py
    ```
 
-4. Dans « À classer & récurrents », classe une fois les virements et prélèvements.
+4. Dans « À classer », classe une fois les virements et prélèvements.
+
+Un clic sur un mois dans un graphique mensuel sélectionne ce mois pour toute la page. Dans « Dépenses », un clic sur une catégorie affiche son détail, un second clic revient à toutes les catégories.
 
 ## Classement par Claude (facultatif)
 
@@ -34,6 +36,7 @@ Chaque import envoie alors les marchands de carte encore inconnus. Le dashboard 
 
 - Le mois est celui de la date d'opération de la banque.
 - Un remboursement réduit sa catégorie. Un crédit non classé n'est compté nulle part.
+- Reste du mois = revenus moins dépenses, avant l'épargne.
 - Épargne = versements vers les livrets et opérations classées « Épargne » (assurance vie, PEA dans une autre banque), moins retraits. Ces dernières ne sont pas des dépenses.
 - Paiement récurrent = prélèvement vu au moins deux mois, paiement par carte d'une catégorie fixe vu au moins trois mois, ou autre paiement mensuel stable sur trois mois. Coût mensuel = médiane des trois derniers mois payés.
 - Fixe = catégories `fixed` de `categories.toml` et tous les prélèvements.

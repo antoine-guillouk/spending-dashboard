@@ -38,6 +38,29 @@ def test_savings_rate_needs_income():
     assert kpis.savings_rate(paid) == -0.25
 
 
+def test_left_over_ignores_savings_and_may_be_negative():
+    assert kpis.left_over(MARCH) == -92500
+    saved = op("2026-03-29", -10000, "Épargne", "transfer")
+    paid = [*MARCH, op("2026-03-28", 200000, "Revenus", "transfer"), saved]
+    assert kpis.left_over(paid) == 107500
+
+
+def test_monthly_flows_fill_the_empty_ones():
+    flows = {"Transport": "Out", "Logement": "Home", "Restos & bars": "Out", "À classer": "Other"}
+    rows = kpis.monthly_flows(MARCH, ["2026-02", "2026-03"], ["Home", "Out", "Other"], flows.get)
+    assert [cents for _, _, cents in rows] == [0, 0, 0, 80000, 11800, 700]
+
+
+def test_changes_cover_categories_of_both_stretches():
+    before = [op("2026-02-02", -5000, "Transport"), op("2026-02-03", -900, "Restos & bars")]
+    after = [op("2026-03-02", -900, "Restos & bars"), op("2026-03-03", -700, "Logement")]
+    assert kpis.changes(after, before) == [("Transport", -5000), ("Logement", 700)]
+
+
+def test_running_spending_fills_the_days_without_operations():
+    assert kpis.running_spending(MARCH, 5) == [0, 5000, 3800, 11800, 91800]
+
+
 def test_projection_follows_the_export_and_not_today():
     periods = [
         ("Compte de Dépôt", date(2026, 3, 1), date(2026, 3, 8)),
@@ -114,3 +137,30 @@ def test_a_partial_month_is_compared_to_the_same_days():
     assert kpis.previous_ops(ops, [partial], "2026-03") is None
     gap = ("Compte de Dépôt", date(2026, 3, 5), date(2026, 3, 10))
     assert kpis.previous_ops(ops, [february, gap], "2026-03") is None
+
+
+def test_budget_states():
+    saved = {"Restos & bars": 3000, "Transport": 9000}
+
+    def states(covered):
+        return [row.state for row in kpis.budget_rows(MARCH, "2026-03", covered, saved, CATEGORIES)]
+
+    assert states(set(range(1, 32))) == [kpis.OVER, kpis.WITHIN]
+    assert states(set(range(1, 11))) == [kpis.OVER, kpis.SOON]
+    assert states({1, 2, 3}) == [kpis.OVER, kpis.WITHIN]
+    assert kpis.budget_rows([], "2026-03", set(), {}, CATEGORIES)[0].state == kpis.UNLIMITED
+
+
+def test_pace_needs_the_whole_month_before():
+    march = ("Compte de Dépôt", date(2026, 3, 1), date(2026, 3, 10))
+    february = ("Compte de Dépôt", date(2026, 2, 1), date(2026, 2, 28))
+    late_february = ("Compte de Dépôt", date(2026, 2, 5), date(2026, 2, 28))
+    both = kpis.pace(MARCH, [march, february], "2026-03")
+    assert {name: len(totals) for name, totals in both.items()} == {"2026-03": 10, "2026-02": 28}
+    assert list(kpis.pace(MARCH, [march, late_february], "2026-03")) == ["2026-03"]
+
+
+def test_debits_by_key_leave_out_savings():
+    paid = op("2026-03-05", -1000, "Abonnements")
+    saved = op("2026-03-06", -50000, "Épargne")
+    assert kpis.debits_by_key([paid, saved]) == {"K": [paid]}
