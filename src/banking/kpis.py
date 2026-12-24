@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from itertools import accumulate
 from statistics import median
 from typing import NamedTuple
+from unicodedata import combining, normalize
 
 from banking.parse import CARD, DEBIT, TRANSFER, is_savings
 from banking.store import INCOME, SAVINGS, UNFILED, Categories, Op
@@ -19,6 +20,16 @@ OVER, SOON, WITHIN, UNLIMITED = "⚠ Dépassé", "Dépassement prévu", "Dans le
 
 def month_of(day: date) -> str:
     return f"{day:%Y-%m}"
+
+
+def _plain(text: str) -> str:
+    return "".join(c for c in normalize("NFKD", text.casefold()) if not combining(c))
+
+
+def search(ops: list[Op], text: str) -> list[Op]:
+    """Operations whose label has every word of the text, whatever the case and the accents."""
+    words = _plain(text).split()
+    return [op for op in ops if all(word in _plain(f"{op.label} {op.key or ''}") for word in words)]
 
 
 def in_month(ops: list[Op], month: str) -> list[Op]:

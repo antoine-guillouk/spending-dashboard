@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 
 from banking import kpis
@@ -59,6 +60,15 @@ def test_changes_cover_categories_of_both_stretches():
 
 def test_running_spending_fills_the_days_without_operations():
     assert kpis.running_spending(MARCH, 5) == [0, 5000, 3800, 11800, 91800]
+
+
+def test_search_ignores_case_accents_and_word_order():
+    cafe = replace(op("2026-03-02", -500, "Transport"), label="Paiement CAFÉ BLEU LYON\nREF1")
+    train = replace(op("2026-03-03", -900, "Transport", key="Train"), label="x")
+    assert kpis.search([cafe, train], "lyon cafe") == [cafe]
+    assert kpis.search([cafe, train], "TRAIN") == [train]
+    assert kpis.search([cafe, train], " ") == [cafe, train]
+    assert kpis.search([cafe, train], "cafe train") == []
 
 
 def test_projection_follows_the_export_and_not_today():

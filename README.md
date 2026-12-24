@@ -16,6 +16,8 @@ Dashboard local de suivi des dépenses, à partir des exports xlsx du Crédit Ag
 
 Un clic sur un mois dans un graphique mensuel sélectionne ce mois pour toute la page. Dans « Dépenses », un clic sur une catégorie affiche son détail, un second clic revient à toutes les catégories.
 
+Les opérations se cherchent par libellé dans « Dépenses » (mois et catégorie affichés) et dans « À classer » (tous les mois ; coche « Afficher aussi les opérations déjà classées » pour tout parcourir).
+
 ## Classement par Claude (facultatif)
 
 Les appels passent par la gateway LLM de l'employeur (`GATEWAY` dans `categorize.py`). Ajoute sa clé dans le Trousseau (la commande la demande sans l'afficher) :

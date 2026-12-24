@@ -305,6 +305,26 @@ def spending(ops, month_ops, periods, month, history, saved, categories) -> None
         )
     else:
         box.caption("Aucun paiement par carte.")
+    operations(shown)
+
+
+def search_box(parent, key: str) -> str:
+    return parent.text_input(
+        "Rechercher un libellé",
+        key=key,
+        placeholder="Rechercher un libellé",
+        icon=":material/search:",
+        label_visibility="collapsed",
+    )
+
+
+def operations(shown) -> None:
+    box = card("operations", f"Opérations · {len(shown)}")
+    if text := search_box(box, "search-operations"):
+        shown = kpis.search(shown, text)
+        if not shown:
+            box.caption("Aucune opération trouvée dans ce mois et cette catégorie.")
+            return
     table = pd.DataFrame(
         [
             (op.date, short_label(op), op.amount / 100,
@@ -313,7 +333,7 @@ def spending(ops, month_ops, periods, month, history, saved, categories) -> None
         ],
         columns=["Date", "Libellé", "Montant", "Catégorie", "Compte"],
     )  # fmt: skip
-    card("operations", f"Opérations · {len(shown)}").dataframe(
+    box.dataframe(
         table,
         hide_index=True,
         height="content" if len(shown) < 8 else 280,
@@ -425,6 +445,11 @@ def filing(conn, ops, categories) -> None:
         shown = kpis.unfiled(ops)
         if not shown:
             st.success("Tout est classé.")
+            return
+    if text := search_box(st, "search-filing"):
+        shown = kpis.search(shown, text)
+        if not shown:
+            st.caption("Aucune opération trouvée.")
             return
     st.caption(
         "« Toutes » applique la catégorie à toutes les opérations du même marchand ou créancier, "
