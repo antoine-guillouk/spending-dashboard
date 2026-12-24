@@ -263,18 +263,21 @@ def signed_bars(history: pd.DataFrame, name: str, month: str, running=None) -> a
     ]
     if running:
         total = alt.Y("Total")
+        # The amount goes on the side that the line does not come from.
+        falling = len(frame) > 1 and frame["Total"].iloc[-1] < frame["Total"].iloc[-2]
         layers += [
             base.mark_line(color=ink, strokeWidth=2).encode(y=total, detail="Année"),
             base.mark_point(color=ink, fill=ink, size=28, opacity=1).encode(y=total),
             alt.Chart(frame.tail(1))
-            .mark_text(color=ink, dy=-13, fontWeight="bold")
+            .mark_text(color=ink, dy=15 if falling else -13, fontWeight="bold")
             .encode(x=x, y=total, text="Texte"),
         ]
     return finish(layers, 230)
 
 
 def pace_lines(series: dict[str, list[int]], limit: int | None) -> alt.LayerChart:
-    """Running total per day. The first series is the selected month, the next one is behind it."""
+    """Running total per day: the selected month as an area, the month before as a dashed line."""
+    current, *others = series
     frame = pd.DataFrame(
         [
             (name, day, cents / 100, euros(cents))
@@ -283,26 +286,31 @@ def pace_lines(series: dict[str, list[int]], limit: int | None) -> alt.LayerChar
         ],
         columns=["Période", "Jour", "Valeur", "Cumul"],
     )
-    hues = dict(zip(series, (theme().spending, theme().other), strict=False))
+    hues = dict(zip(series, (theme().spending, theme().ink), strict=False))
     axis = alt.Axis(
         values=[1, 5, 10, 15, 20, 25, 30], labelColor=theme().ink, grid=False, format="d"
     )
     base = alt.Chart(frame).encode(
         x=alt.X("Jour", title=None, axis=axis, scale=alt.Scale(domain=[1, 31])),
         y=alt.Y("Valeur", title=None, axis=money_axis()),
-        color=alt.Color(
-            "Période",
-            title=None,
-            scale=color_scale(hues),
-            legend=alt.Legend(orient="top", labelColor=theme().ink),
-        ),
         tooltip=["Période", "Jour", "Cumul"],
     )
+    color = alt.Color(
+        "Période",
+        title=None,
+        scale=color_scale(hues),
+        legend=alt.Legend(orient="top", labelColor=theme().ink, symbolType="stroke"),
+    )
+    selected = base.transform_filter(alt.datum["Période"] == current)
     layers = [
-        base.mark_line(interpolate="step-after", strokeWidth=3),
-        # Invisible but wide points: the tooltip does not need an exact aim.
-        base.mark_point(size=250, opacity=0),
+        selected.mark_area(color=theme().soft, opacity=1),
+        selected.mark_line(strokeWidth=3).encode(color=color),
     ]
+    if others:
+        before = base.transform_filter(alt.datum["Période"] != current)
+        layers.append(before.mark_line(strokeWidth=1.5, strokeDash=[5, 4]).encode(color=color))
+    # Invisible but wide points: the tooltip does not need an exact aim.
+    layers.append(base.mark_point(size=250, opacity=0))
     if limit is not None:
         layers.append(limit_rule(limit))
     return finish(layers, 230)

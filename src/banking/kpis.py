@@ -110,8 +110,12 @@ def savings_rate(ops: list[Op]) -> float | None:
     return savings(ops) / earned if earned > 0 else None
 
 
+def is_fixed(op: Op, categories: Categories) -> bool:
+    return op.category in categories.fixed or op.kind == DEBIT
+
+
 def fixed_spending(ops: list[Op], categories: Categories) -> int:
-    return spending([op for op in ops if op.category in categories.fixed or op.kind == DEBIT])
+    return spending([op for op in ops if is_fixed(op, categories)])
 
 
 def unfiled(ops: list[Op]) -> list[Op]:
