@@ -11,6 +11,7 @@ MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin"]
 MONTHS += ["juil.", "août", "sept.", "oct.", "nov.", "déc."]
 WEEKDAYS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."]
 GAUGE_TICKS = 40
+BAR_STEP = 24  # height of a line of horizontal bars
 
 
 @dataclass(frozen=True)
@@ -147,7 +148,7 @@ def ranked_bars(
     if limited:
         mark = base.mark_tick(color=ink, size=19, thickness=2, opacity=1)
         layers.append(mark.encode(x=alt.X("Plafond", scale=scale)))
-    return finish(layers, alt.Step(24))
+    return finish(layers, alt.Step(BAR_STEP))
 
 
 def movement_bars(changes: list[tuple[str, int]]) -> alt.LayerChart:
@@ -175,7 +176,7 @@ def movement_bars(changes: list[tuple[str, int]]) -> alt.LayerChart:
     for test, align, dx in ((more, "left", 5), ("datum.Valeur <= 0", "right", -5)):
         mark = base.transform_filter(test).mark_text(align=align, dx=dx, color=theme().ink)
         layers.append(mark.encode(text="Écart"))
-    return finish(layers, alt.Step(24))
+    return finish(layers, alt.Step(BAR_STEP))
 
 
 def month_axis(history: pd.DataFrame) -> tuple[dict[str, str], alt.X]:
@@ -264,7 +265,8 @@ def signed_bars(history: pd.DataFrame, name: str, month: str, running=None) -> a
     if running:
         total = alt.Y("Total")
         # The amount goes on the side that the line does not come from.
-        falling = len(frame) > 1 and frame["Total"].iloc[-1] < frame["Total"].iloc[-2]
+        year = frame.loc[frame["Année"] == frame["Année"].iloc[-1], "Total"]
+        falling = len(year) > 1 and year.iloc[-1] < year.iloc[-2]
         layers += [
             base.mark_line(color=ink, strokeWidth=2).encode(y=total, detail="Année"),
             base.mark_point(color=ink, fill=ink, size=28, opacity=1).encode(y=total),

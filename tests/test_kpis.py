@@ -120,9 +120,8 @@ def test_savings_held_elsewhere_are_not_spending():
 
 def test_figures_agree_with_each_other():
     assert sum(kpis.by_category(MARCH).values()) == kpis.spending(MARCH)
-    variable = [
-        op for op in MARCH if op.category not in CATEGORIES.fixed and op.kind != "direct_debit"
-    ]
+    variable = kpis.variable_ops(MARCH, CATEGORIES)
+    assert kpis.spending(variable) == 4500
     assert kpis.fixed_spending(MARCH, CATEGORIES) + kpis.spending(variable) == kpis.spending(MARCH)
 
 

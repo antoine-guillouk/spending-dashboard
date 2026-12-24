@@ -114,6 +114,10 @@ def is_fixed(op: Op, categories: Categories) -> bool:
     return op.category in categories.fixed or op.kind == DEBIT
 
 
+def variable_ops(ops: list[Op], categories: Categories) -> list[Op]:
+    return [op for op in ops if not is_fixed(op, categories)]
+
+
 def fixed_spending(ops: list[Op], categories: Categories) -> int:
     return spending([op for op in ops if is_fixed(op, categories)])
 

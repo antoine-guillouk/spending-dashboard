@@ -35,11 +35,12 @@ TABS = OVERVIEW, SPENDING, RECURRING, BUDGETS, FILING = [
 LEFT_OVER = "Reste du mois"
 MOVEMENTS = 7
 ROW = 330  # height of a row of cards
+CATEGORIES_HEAD = 140  # title, filter and padding of the card of categories
 EVERYTHING = "Toutes les catégories"
 
 
 def card(name: str, title: str, parent=st, height="stretch"):
-    """A fixed height keeps the cards of a row aligned across columns."""
+    """Pass the same fixed height to the cards of a row to align them across columns."""
     box = parent.container(border=True, key=f"card-{name}", height=height)
     box.markdown(f"**{title}**")
     return box
@@ -239,8 +240,8 @@ def spending(ops, month_ops, periods, month, history, saved, categories) -> None
     colors = charts.family_colors(categories.families)
     listing, detail = st.columns([2, 3])
     totals = kpis.by_category(month_ops)
-    # The first row grows with the list of categories, 24 px each, and its two cards stay aligned.
-    first_row = max(ROW, 24 * len(totals) + 140)
+    # The first row grows with the list of categories, and its two cards stay aligned.
+    first_row = max(ROW, charts.BAR_STEP * len(totals) + CATEGORIES_HEAD)
     box = card("categories", "Par catégorie · trait : plafond", listing, first_row)
     chosen = box.selectbox(
         "Catégorie",
@@ -290,7 +291,7 @@ def spending(ops, month_ops, periods, month, history, saved, categories) -> None
             "Dépenses de chaque mois",
         )
     # The fixed costs hide the rest behind one big step, and there is nothing to decide about them.
-    paced = [op for op in ops if not kpis.is_fixed(op, categories)] if every else scoped
+    paced = kpis.variable_ops(ops, categories) if every else scoped
     title = "Rythme du mois · " + ("dépenses variables" if every else chosen)
     pace_card(card("pace", title, detail, ROW), kpis.pace(paced, periods, month), limit)
 
@@ -321,16 +322,17 @@ def spending(ops, month_ops, periods, month, history, saved, categories) -> None
 
 def pace_card(box, series: dict[str, list[int]], limit) -> None:
     """The gap with the month before on the same day in words, then the two curves."""
-    names = [month_name(month) for month in series]
-    current, *others = series.values()
-    if others:
-        day = min(len(current), len(others[0]))
-        gap = current[-1] - others[0][day - 1]
+    named = {month_name(month): totals for month, totals in series.items()}
+    current, *others = named.items()
+    for name, totals in others:
+        # As for the tiles of the overview, a long month is compared to the end of a short one.
+        day = min(len(current[1]), len(totals))
+        gap = current[1][-1] - totals[day - 1]
         color, word = ("red", "de plus") if gap > 0 else ("green", "de moins")
         text = f":{color}[**{euros(abs(gap), 0)} {word}**]" if gap else "**Autant**"
-        box.markdown(f"{text} qu'au {day} {names[1]}")
+        box.markdown(f"{text} qu'au {day} {name}")
     box.altair_chart(
-        charts.pace_lines(dict(zip(names, series.values(), strict=True)), limit),
+        charts.pace_lines(named, limit),
         alt="Dépenses cumulées par jour",
         height="stretch",
     )
@@ -496,18 +498,9 @@ def recurring(ops, history, month, categories) -> None:
 
     listing, side = st.columns([3, 1])
     table = pd.DataFrame(
-        [
-            (
-                r.key,
-                r.category,
-                r.monthly / 100,
-                r.yearly / 100,
-                r.since,
-            )
-            for r in found
-        ],
+        [(r.key, r.category, r.monthly / 100, r.yearly / 100, r.since) for r in found],
         columns=["Marchand", "Catégorie", "Par mois", "Par an", "Depuis"],
-    )  # fmt: skip
+    )
     box = card("recurring", "Détail", listing)
     box.dataframe(
         table,
