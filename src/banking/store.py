@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS operations (
     internal INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS key_categories (key TEXT PRIMARY KEY, category TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS corrected_keys (key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, amount INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS imports (
     account TEXT NOT NULL,
@@ -190,14 +191,15 @@ def unknown_card_labels(conn) -> dict[str, str]:
     return {row["key"]: row["label"] for row in rows}
 
 
-def filed_card_labels(conn) -> list[tuple[str, str]]:
-    """One (label, category) for each card merchant filed by the model or by hand."""
+def filed_card_labels(conn) -> list[tuple[str, str, bool]]:
+    """(label, category, filed by hand) for each card merchant that has a category."""
     rows = conn.execute(
-        "SELECT min(o.label) AS label, k.category FROM operations o"
-        " JOIN key_categories k ON k.key = o.key WHERE o.kind = ? GROUP BY k.key ORDER BY k.key",
+        "SELECT min(o.label) AS label, k.category, c.key IS NOT NULL AS by_hand FROM operations o"
+        " JOIN key_categories k ON k.key = o.key"
+        " LEFT JOIN corrected_keys c ON c.key = o.key WHERE o.kind = ? GROUP BY k.key ORDER BY k.key",
         (CARD,),
     )
-    return [(row["label"], row["category"]) for row in rows]
+    return [(row["label"], row["category"], bool(row["by_hand"])) for row in rows]
 
 
 def remember_keys(conn, found: dict[str, str]) -> None:
@@ -210,6 +212,7 @@ def file_operation(conn, op: Op, category: str, whole_key: bool) -> None:
     with conn:
         if whole_key and op.key:
             conn.execute("INSERT OR REPLACE INTO key_categories VALUES (?, ?)", (op.key, category))
+            conn.execute("INSERT OR IGNORE INTO corrected_keys VALUES (?)", (op.key,))
             conn.execute("UPDATE operations SET category = NULL WHERE id = ?", (op.id,))
         else:
             conn.execute("UPDATE operations SET category = ? WHERE id = ?", (category, op.id))

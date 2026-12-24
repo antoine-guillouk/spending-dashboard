@@ -19,8 +19,9 @@ SYSTEM = (
     "Un libellé est souvent tronqué et peut finir par une ville ; le nom entre parenthèses, "
     "s'il existe, est le nom du commerce. Réponds pour chaque numéro. "
     "Si le commerce n'est pas identifiable, choisis « Autre ». "
-    "Les commerces déjà classés, s'il y en a, montrent les choix de l'utilisateur : suis-les pour "
-    "un commerce de la même enseigne ou du même type, même si tu aurais choisi autrement."
+    "Parmi les commerces déjà classés, ceux marqués « choix de l'utilisateur » font autorité : "
+    "suis-les pour un commerce de la même enseigne ou du même type, même si tu aurais choisi "
+    "autrement. Les autres sont indicatifs et peuvent contenir des erreurs."
 )
 
 
@@ -52,28 +53,32 @@ def merchant_text(label: str) -> str:
     return f"{raw} ({clean})" if clean else raw
 
 
-def example_text(label: str, category: str) -> str:
-    return f"{merchant_text(label)} → {category}"
+def example_lines(filed: list[tuple[str, str, bool]], categories: list[str]) -> list[str]:
+    """What is sent for the merchants already filed: (card label, category, filed by hand)."""
+    return [
+        f"{merchant_text(label)} → {category}" + (" (choix de l'utilisateur)" if by_hand else "")
+        for label, category, by_hand in filed
+        if category in categories
+    ]
 
 
 def categorize(
     labels: dict[str, str],
     categories: list[str],
-    examples: list[tuple[str, str]] = (),
     client=None,
+    examples: tuple[str, ...] | list[str] = (),
 ) -> dict[str, str]:
     """Map each key of `labels` (key -> card label) to a category.
 
-    `examples` are the (card label, category) already filed: they carry the corrections made by
-    hand over to similar merchants.
+    `examples` come from `example_lines`: they carry the corrections made by hand over to similar
+    merchants.
     """
     if not labels:
         return {}
     keys = list(labels)
     lines = [f"{number}. {merchant_text(labels[key])}" for number, key in enumerate(keys)]
-    known = [example_text(*example) for example in examples if example[1] in categories]
-    if known:
-        lines = ["Déjà classés :", *known, "", "À classer :", *lines]
+    if examples:
+        lines = ["Déjà classés :", *examples, "", "À classer :", *lines]
     item = {
         "type": "object",
         "properties": {

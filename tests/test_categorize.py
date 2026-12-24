@@ -6,7 +6,7 @@ import httpx2
 import pytest
 
 from banking import store
-from banking.categorize import CategorizeError, categorize
+from banking.categorize import CategorizeError, categorize, example_lines
 from banking.store import Categories
 
 CATEGORIES = ["Restos & bars", "Abonnements"]
@@ -42,19 +42,25 @@ def test_only_card_merchants_are_sent(march):
         assert private not in sent
 
 
-def test_corrections_are_sent_as_examples(march):
+def test_only_corrections_are_marked_as_choices_of_the_user(march):
     conn = store.connect(":memory:")
     store.import_file(conn, march)
-    # A direct debit filed by hand, and a category that no longer exists, stay on the Mac.
-    store.remember_keys(conn, {"CAFE BLEU LYON": "Abonnements", "1 Rue Exemple": "Abonnements"})
+    # The model files both merchants. A direct debit has a category too, but stays on the Mac.
+    guesses = dict.fromkeys(("CAFE BLEU LYON", "Filmo", "1 Rue Exemple"), "Abonnements")
+    store.remember_keys(conn, guesses)
     ops = store.load_operations(conn, Categories(fixed=["Abonnements"], variable=["Restos & bars"]))
     coffee = next(op for op in ops if op.key == "CAFE BLEU LYON")
     store.file_operation(conn, coffee, "Restos & bars", whole_key=True)
+    examples = example_lines(store.filed_card_labels(conn), CATEGORIES)
+    assert examples == [
+        "CAFE BLEU LYON → Restos & bars (choix de l'utilisateur)",
+        "FILMS COM PARIS (Filmo) → Abonnements",
+    ]
+    assert example_lines([(coffee.label, "Ancienne", True)], CATEGORIES) == []
     client = FakeClient()
-    examples = [*store.filed_card_labels(conn), (coffee.label, "Ancienne")]
-    categorize(store.unknown_card_labels(conn), CATEGORIES, examples, client)
+    categorize({"CAFE BLEU LYON": coffee.label}, CATEGORIES, client, examples[1:])
     assert client.sent["messages"][0]["content"] == (
-        "Déjà classés :\nCAFE BLEU LYON → Restos & bars\n\nÀ classer :\n0. FILMS COM PARIS (Filmo)"
+        "Déjà classés :\nFILMS COM PARIS (Filmo) → Abonnements\n\nÀ classer :\n0. CAFE BLEU LYON"
     )
 
 

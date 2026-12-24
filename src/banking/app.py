@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from banking import charts, kpis, store
-from banking.categorize import CategorizeError, categorize, example_text, merchant_text
+from banking.categorize import CategorizeError, categorize, example_lines, merchant_text
 from banking.charts import euros, month_name, theme
 from banking.kpis import OVER, SOON
 from banking.parse import CARD
@@ -86,9 +86,8 @@ def run_import(conn, categories) -> None:
     if not messages:
         messages.append(("info", "Aucun export dans data/inbox/."))
     try:
-        found = categorize(
-            store.unknown_card_labels(conn), categories.spending, store.filed_card_labels(conn)
-        )
+        examples = example_lines(store.filed_card_labels(conn), categories.spending)
+        found = categorize(store.unknown_card_labels(conn), categories.spending, examples=examples)
         store.remember_keys(conn, found)
         if found:
             messages.append(("success", f"{len(found)} marchand(s) classé(s) par Claude"))
@@ -570,11 +569,7 @@ def page(conn, categories) -> None:
                 "commerces déjà classés ci-dessous."
             )
             st.code("\n".join(merchant_text(label) for label in waiting.values()), language=None)
-            examples = [
-                example_text(label, category)
-                for label, category in store.filed_card_labels(conn)
-                if category in categories.spending
-            ]
+            examples = example_lines(store.filed_card_labels(conn), categories.spending)
             if examples:
                 st.code("\n".join(examples), language=None, height=200)
     if month is None:
