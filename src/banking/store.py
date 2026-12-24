@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 from zipfile import BadZipFile
 
-from banking.parse import CARD, TRANSFER, parse_export
+from banking.parse import CARD, TRANSFER, classify_label, parse_export
 
 UNFILED = "À classer"
 INCOME = "Revenus"
@@ -76,7 +76,22 @@ def connect(path) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _release_wero_keys(conn)
     return conn
+
+
+def _release_wero_keys(conn) -> None:
+    """Older imports gave some Weros a key. Remove it, but keep the category it gave them."""
+    rows = conn.execute("SELECT id, label FROM operations WHERE key LIKE '%WERO%'").fetchall()
+    # shortcut: a category since removed from categories.toml still wins over the one of the key,
+    # so that Wero goes back to "À classer"; check the valid categories if it ever happens.
+    with conn:
+        conn.executemany(
+            "UPDATE operations SET key = NULL, category = coalesce(category,"
+            " (SELECT k.category FROM key_categories k WHERE k.key = operations.key))"
+            " WHERE id = ?",
+            [(row["id"],) for row in rows if classify_label(row["label"])[1] is None],
+        )
 
 
 def import_file(conn: sqlite3.Connection, path: Path) -> int:

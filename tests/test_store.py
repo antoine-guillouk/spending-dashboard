@@ -51,3 +51,29 @@ def test_inbox_archives_good_files_and_keeps_bad_ones(tmp_path, march):
     assert [path.name for path in inbox.iterdir()] == ["bad.xlsx"]
     assert (archive / "ok.xlsx").read_bytes() == b"older export"
     assert (archive / "ok-1.xlsx").exists()
+
+
+def test_old_wero_keys_are_removed_but_their_category_stays(tmp_path):
+    path = tmp_path / "banking.sqlite"
+    conn = store.connect(path)
+    rows = [
+        ("Virement émis - VIR INST WERO vers ALEX", "VIR INST WERO vers ALEX", None),
+        ("Virement émis - VIR INST WERO vers ALEX", "VIR INST WERO vers ALEX", "Logement"),
+        ("Virement émis - VIR INST WERO vers SAM", "VIR INST WERO vers SAM", None),
+        ("Virement émis - WERONIKA", "WERONIKA", None),
+    ]
+    with conn:
+        conn.executemany(
+            "INSERT INTO operations (account, date, label, amount, kind, key, category)"
+            " VALUES ('Compte', '2026-03-01', ?, -100, 'transfer', ?, ?)",
+            rows,
+        )
+        conn.execute("INSERT INTO key_categories VALUES ('VIR INST WERO vers ALEX', 'Santé')")
+    conn.close()
+    ops = store.load_operations(store.connect(path), CATEGORIES)
+    assert [(op.key, op.category) for op in ops] == [
+        (None, "Santé"),
+        (None, "Logement"),
+        (None, store.UNFILED),
+        ("WERONIKA", store.UNFILED),
+    ]

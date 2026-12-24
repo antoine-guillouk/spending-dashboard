@@ -54,7 +54,10 @@ def theme() -> Theme:
 
 
 def family_colors(families) -> dict[str, str]:
-    return {**dict(zip(families, theme().families, strict=False)), "Autre": theme().other}
+    """Families beyond the palette share the grey of "Autre"."""
+    grey = theme().other
+    colors = dict.fromkeys(families, grey) | dict(zip(families, theme().families, strict=False))
+    return colors | {"Autre": grey}
 
 
 def euros(cents: int, digits: int = 2) -> str:

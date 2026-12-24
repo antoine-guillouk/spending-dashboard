@@ -34,6 +34,8 @@ def test_reads_every_section(march):
         ("Paiement par carte - X0000 FILMS COM PARIS  05/03 - Filmo", ("card", "Filmo")),
         ("Prélèvement - Agence - Loyer\nREF1\nREF2", ("direct_debit", "Agence")),
         ("Virement en votre faveur - WERO de ALEX MARTIN - pizza", ("transfer", None)),
+        ("Virement émis - VIR INST WERO vers ALEX MARTIN - pizza", ("transfer", None)),
+        ("Virement émis - WERONIKA NOWAK", ("transfer", "WERONIKA NOWAK")),
         ("Virement en votre faveur - MUTUA 123456789 - X", ("transfer", "MUTUA")),
         ("Retrait au distributeur - LYON", ("other", None)),
     ],

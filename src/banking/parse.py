@@ -14,6 +14,7 @@ PERIOD = re.compile(r"entre le (\d\d/\d\d/\d{4}) et le (\d\d/\d\d/\d{4})")
 BALANCE = re.compile(r"^Solde au (\d\d/\d\d/\d{4})$")
 DATE = re.compile(r"^\d\d/\d\d/\d{4}$")
 CARD_LABEL = re.compile(r"^Paiement par carte - X\d+ (?P<raw>.+?) \d\d/\d\d(?: - (?P<clean>.+))?$")
+WERO = re.compile(r"\bWERO\b", re.IGNORECASE)
 CHECKING = ("compte de dépôt", "compte chèque", "compte courant")
 
 
@@ -62,7 +63,7 @@ def classify_label(label: str) -> tuple[str, str | None]:
         return OTHER, None
     party = parts[1] if len(parts) > 1 else ""
     # A Wero from the same friend can be for anything, so it is filed one by one.
-    if party.upper().startswith("WERO"):
+    if WERO.search(party):
         return kind, None
     # Long numbers are references that may change with each payment.
     return kind, _squash(re.sub(r"\d{5,}", "", party)) or None

@@ -14,8 +14,8 @@ variable = [
     "Autre",
 ]
 
-# Color families for the charts. Six at most: more colors stop being distinguishable.
-# A category outside every family is grey.
+# Color families for the charts. Only the first six get a color: more stop being distinguishable.
+# The next ones, and a category outside every family, are grey.
 [families]
 "Maison" = ["Logement", "Énergie & télécom", "Assurances"]
 "Quotidien" = ["Courses", "Santé"]
