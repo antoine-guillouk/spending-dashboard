@@ -2,6 +2,14 @@
 
 Tableau de bord local pour suivre ses dépenses à partir des exports xlsx du Crédit Agricole, avec Streamlit et Altair. Les données restent sur la machine ; Claude peut, en option, classer les marchands.
 
+![Vue d'ensemble : revenus, dépenses, reste du mois et épargne](docs/overview.png)
+
+*Les captures montrent des données fictives.*
+
+| Dépenses | Récurrents | Budgets |
+|---|---|---|
+| [![Détail des dépenses par catégorie](docs/spending.png)](docs/spending.png) | [![Calendrier des paiements récurrents](docs/recurring.png)](docs/recurring.png) | [![Jauges des plafonds par catégorie](docs/budgets.png)](docs/budgets.png) |
+
 ## Fonctionnalités
 
 - **Vue d'ensemble** : revenus, dépenses fixes et variables, reste du mois, épargne et soldes des comptes.
