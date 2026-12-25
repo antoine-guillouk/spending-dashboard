@@ -20,5 +20,6 @@ Mets `suivi.md` à jour après chaque étape terminée et avant de finir une ses
 - Goûts d'Antoine : couleurs franches et opaques, jamais de barres transparentes ; affichage dense, peu de défilement. Une mise en page propre à chaque onglet, sans trou ni même graphique partout. Une couleur par famille de catégories (`categories.toml`), rouge réservé à un problème.
 - Avant de conclure : `uv run ruff check && uv run ruff format --check && uv run pytest`.
 - Après chaque étape de code, avant de conclure : relecture par un agent neuf (outil Agent, pas un fork), sur une copie hors du projet (`git archive HEAD` commité, puis les fichiers modifiés par-dessus) sans `CLAUDE.md`, `suivi.md` ni `data/`. Dans le projet, ces deux fichiers se chargent tout seuls et biaisent la relecture. Le prompt donne seulement le chemin de la copie et la commande du diff. Il cherche les bugs et le code spaghetti (doublons, fonctions trop longues, responsabilités mêlées). Corrige ce qui est fondé, puis relance les vérifications.
-- Commite en local sur `main` après chaque étape vérifiée, sans demander. Pas de dépôt distant, pas de push.
+- Commite en local sur `main` après chaque étape vérifiée, sans demander. Ne pousse que quand Antoine le demande.
+- Le dépôt GitHub est public : ni donnée bancaire, ni adresse interne, ni nom d'employeur dans un fichier suivi ou un message de commit.
 - Un changement de `.streamlit/config.toml` demande de relancer le serveur.
