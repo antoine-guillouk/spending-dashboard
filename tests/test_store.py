@@ -1,7 +1,7 @@
 from conftest import CHECKING, COFFEE, FILM
 
-from banking import store
-from banking.store import Categories
+from spending_dashboard import store
+from spending_dashboard.store import Categories
 
 CATEGORIES = Categories(fixed=["Logement"], variable=["Restos & bars", "Santé"])
 

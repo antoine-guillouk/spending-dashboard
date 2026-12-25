@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 from zipfile import BadZipFile
 
-from banking.parse import CARD, TRANSFER, classify_label, parse_export
+from spending_dashboard.parse import CARD, TRANSFER, classify_label, parse_export
 
 UNFILED = "À classer"
 INCOME = "Revenus"

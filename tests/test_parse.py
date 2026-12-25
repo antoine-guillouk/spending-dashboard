@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from conftest import CHECKING, COFFEE
 
-from banking.parse import ParseError, classify_label, parse_export
+from spending_dashboard.parse import ParseError, classify_label, parse_export
 
 
 def test_reads_every_section(march):

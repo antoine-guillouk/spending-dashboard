@@ -1,8 +1,9 @@
 [project]
-name = "banking"
+name = "spending-dashboard"
 version = "0.1.0"
 description = "Local dashboard to follow personal spending from Crédit Agricole exports"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.25.0",

@@ -6,10 +6,10 @@ import anthropic
 import httpx2
 import pytest
 
-from banking import categorize as module
-from banking import store
-from banking.categorize import CategorizeError, categorize, example_lines
-from banking.store import Categories
+from spending_dashboard import categorize as module
+from spending_dashboard import store
+from spending_dashboard.categorize import CategorizeError, categorize, example_lines
+from spending_dashboard.store import Categories
 
 CATEGORIES = ["Restos & bars", "Abonnements"]
 
@@ -94,3 +94,12 @@ def test_gateway_is_optional(monkeypatch):
     monkeypatch.setattr(subprocess, "run", security)
     assert module._keychain(module.GATEWAY_ENTRY) is None
     assert module.api_key() == "secret"
+
+
+def test_no_keychain_outside_macos(monkeypatch):
+    def missing(*_, **__):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    with pytest.raises(CategorizeError):
+        module.api_key()

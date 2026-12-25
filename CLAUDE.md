@@ -1,4 +1,4 @@
-# banking
+# spending-dashboard
 
 Dashboard Streamlit local de suivi des dépenses, à partir des exports xlsx du Crédit Agricole. Usage, règles de calcul et confidentialité : [README.md](README.md).
 

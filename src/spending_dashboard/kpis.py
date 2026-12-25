@@ -9,8 +9,8 @@ from statistics import median
 from typing import NamedTuple
 from unicodedata import combining, normalize
 
-from banking.parse import CARD, DEBIT, TRANSFER, is_savings
-from banking.store import INCOME, SAVINGS, UNFILED, Categories, Op
+from spending_dashboard.parse import CARD, DEBIT, TRANSFER, is_savings
+from spending_dashboard.store import INCOME, SAVINGS, UNFILED, Categories, Op
 
 NEW_DAYS = 60
 PROJECTION_FROM_DAY = 7

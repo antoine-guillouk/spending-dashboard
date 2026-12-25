@@ -1,4 +1,4 @@
-from banking import charts
+from spending_dashboard import charts
 
 
 def test_families_beyond_the_palette_are_grey(monkeypatch):

@@ -1,38 +1,54 @@
-# banking
+# spending-dashboard
 
-Dashboard local de suivi des dépenses, à partir des exports xlsx du Crédit Agricole.
+Tableau de bord local pour suivre ses dépenses à partir des exports xlsx du Crédit Agricole, avec Streamlit et Altair. Les données restent sur la machine ; Claude peut, en option, classer les marchands.
+
+## Fonctionnalités
+
+- **Vue d'ensemble** : revenus, dépenses fixes et variables, reste du mois, épargne et soldes des comptes.
+- **Dépenses** : détail par catégorie, recherche par libellé.
+- **Récurrents** : abonnements et prélèvements détectés, calendrier et coût annuel.
+- **Budgets** : un plafond par catégorie de dépense variable, avec alerte et projection.
+- **À classer** : une catégorie choisie vaut pour le même marchand ou créancier, passé et futur, sauf les opérations classées une à une.
+
+## Installation
+
+Il faut [uv](https://docs.astral.sh/uv/). La version de Python et les dépendances sont installées au premier lancement. Le classement par Claude lit sa clé dans le Trousseau de macOS ; le reste n'est pas propre au Mac, mais n'a été essayé que sur macOS.
+
+```sh
+git clone https://github.com/antoine-guillouk/spending-dashboard.git
+cd spending-dashboard
+uv run streamlit run src/spending_dashboard/app.py
+```
 
 ## Utilisation
 
 1. Sur le site du Crédit Agricole, exporte les opérations de tous tes comptes en xlsx. Commence par plusieurs mois : les récurrents demandent trois mois.
-2. Dépose le fichier dans `data/inbox/`. Les exports qui se chevauchent ne créent pas de doublons.
-3. Lance le dashboard et clique **Importer** :
-
-   ```sh
-   uv run streamlit run src/banking/app.py
-   ```
-
-4. Dans « À classer », classe une fois les virements et prélèvements.
+2. Dépose le fichier dans `data/inbox/`, créé au premier lancement, puis clique **Importer**. Les exports qui se chevauchent ne créent pas de doublons.
+3. Dans « À classer », classe une fois les virements et prélèvements.
 
 Un clic sur un mois dans un graphique mensuel sélectionne ce mois pour toute la page. Dans « Dépenses », un clic sur une catégorie affiche son détail, un second clic revient à toutes les catégories.
 
-Les opérations se cherchent par libellé dans « Dépenses » (mois et catégorie affichés) et dans « À classer » (tous les mois ; coche « Afficher aussi les opérations déjà classées » pour tout parcourir). La colonne « Classé par » distingue tes choix (« Moi ») de ceux du modèle (« Modèle ») ; un marchand de carte corrigé avant le 24/12/2026 reste marqué « Modèle ».
+Les opérations se cherchent par libellé dans « Dépenses » (mois et catégorie affichés) et dans « À classer » (tous les mois ; coche « Afficher aussi les opérations déjà classées » pour tout parcourir). La colonne « Classé par » distingue tes choix (« Moi ») de ceux du modèle (« Modèle »).
+
+Un compte est traité comme un compte courant si son nom commence par « Compte de Dépôt », « Compte Chèque » ou « Compte Courant » ; tout autre compte est traité comme un livret d'épargne.
+
+Les catégories et leurs familles de couleurs se règlent dans [`categories.toml`](categories.toml).
 
 ## Classement par Claude (facultatif)
 
 Ajoute ta clé API Anthropic dans le Trousseau (la commande la demande sans l'afficher) :
 
 ```sh
-security add-generic-password -s banking -a anthropic-api-key -w
+security add-generic-password -s spending-dashboard -a anthropic-api-key -w
 ```
 
 Si la clé passe par une gateway LLM, ajoute aussi son adresse, sinon les appels vont à l'API d'Anthropic :
 
 ```sh
-security add-generic-password -s banking -a gateway-url -w
+security add-generic-password -s spending-dashboard -a gateway-url -w
 ```
 
-Chaque import envoie alors les marchands de carte encore inconnus, avec les marchands de carte déjà classés et leur catégorie comme exemples : tes corrections, signalées comme telles, guident ainsi les marchands semblables (celles d'avant le 24/12/2026 partent sans ce signalement). Un marchand déjà classé garde sa catégorie. Le dashboard affiche avant l'envoi les marchands déjà en attente ; ceux d'un nouvel export partent dès son import. Sans clé, tout se classe à la main.
+Chaque import envoie alors les marchands de carte encore inconnus, avec les marchands de carte déjà classés et leur catégorie comme exemples : tes corrections, signalées comme telles, guident ainsi les marchands semblables. Un marchand déjà classé garde sa catégorie. Le dashboard affiche avant l'envoi les marchands déjà en attente ; ceux d'un nouvel export partent dès son import. Sans clé, tout se classe à la main.
 
 ## Confidentialité
 
@@ -47,7 +63,7 @@ Chaque import envoie alors les marchands de carte encore inconnus, avec les marc
 - Reste du mois = revenus moins dépenses, avant l'épargne.
 - Rythme du mois = dépenses variables cumulées jour par jour. Quand une catégorie est choisie, toutes ses dépenses comptent.
 - Épargne = versements vers les livrets et opérations classées « Épargne » (assurance vie, PEA dans une autre banque), moins retraits. Ces dernières ne sont pas des dépenses.
-- Paiement récurrent = prélèvement vu au moins deux mois, paiement par carte d'une catégorie fixe vu au moins trois mois, ou autre paiement mensuel stable sur trois mois. Coût mensuel = médiane des trois derniers mois payés.
+- Paiement récurrent = prélèvement vu au moins deux mois, paiement par carte d'une catégorie fixe vu au moins trois mois, ou autre paiement mensuel stable sur trois mois. Seuls ceux encore actifs sont affichés. Coût mensuel = médiane des trois derniers mois payés.
 - Fixe = catégories `fixed` de `categories.toml` et tous les prélèvements.
 
 ## Développement
@@ -56,3 +72,5 @@ Chaque import envoie alors les marchands de carte encore inconnus, avec les marc
 uv run pytest
 uv run ruff check && uv run ruff format --check
 ```
+
+Projet écrit avec [Claude Code](https://claude.com/claude-code) ; les consignes données à l'agent sont dans [`CLAUDE.md`](CLAUDE.md). Licence [MIT](LICENSE).

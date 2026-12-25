@@ -1,8 +1,8 @@
 from dataclasses import replace
 from datetime import date
 
-from banking import kpis
-from banking.store import Categories, Op
+from spending_dashboard import kpis
+from spending_dashboard.store import Categories, Op
 
 CATEGORIES = Categories(fixed=["Logement", "Abonnements"], variable=["Restos & bars", "Transport"])
 

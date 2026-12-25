@@ -9,11 +9,16 @@ import subprocess
 
 import anthropic
 
-from banking.parse import card_merchant
+from spending_dashboard.parse import card_merchant
 
 MODEL = "claude-haiku-5-5"
-KEYCHAIN = ["-s", "banking", "-a", "anthropic-api-key"]
-GATEWAY_ENTRY = ["-s", "banking", "-a", "gateway-url"]  # optional, for a key tied to a gateway
+KEYCHAIN = ["-s", "spending-dashboard", "-a", "anthropic-api-key"]
+GATEWAY_ENTRY = [
+    "-s",
+    "spending-dashboard",
+    "-a",
+    "gateway-url",
+]  # optional, for a key tied to a gateway
 SYSTEM = (
     "Classe chaque libellé de paiement par carte dans la catégorie de dépense la plus probable. "
     "Un libellé est souvent tronqué et peut finir par une ville ; le nom entre parenthèses, "
@@ -30,12 +35,15 @@ class CategorizeError(Exception):
 
 
 def _keychain(entry: list[str]) -> str | None:
-    found = subprocess.run(
-        ["security", "find-generic-password", *entry, "-w"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        found = subprocess.run(
+            ["security", "find-generic-password", *entry, "-w"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:  # no Keychain outside macOS
+        return None
     return (found.stdout.strip() or None) if found.returncode == 0 else None
 
 

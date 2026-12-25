@@ -1,4 +1,4 @@
-"""Streamlit dashboard. Run with `uv run streamlit run src/banking/app.py`."""
+"""Streamlit dashboard. Run with `uv run streamlit run src/spending_dashboard/app.py`."""
 
 from collections import Counter, defaultdict
 from contextlib import closing
@@ -7,12 +7,12 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from banking import charts, kpis, store
-from banking.categorize import CategorizeError, categorize, example_lines, merchant_text
-from banking.charts import euros, month_name, theme
-from banking.kpis import OVER, SOON
-from banking.parse import CARD
-from banking.store import INCOME, SAVINGS, UNFILED
+from spending_dashboard import charts, kpis, store
+from spending_dashboard.categorize import CategorizeError, categorize, example_lines, merchant_text
+from spending_dashboard.charts import euros, month_name, theme
+from spending_dashboard.kpis import OVER, SOON
+from spending_dashboard.parse import CARD
+from spending_dashboard.store import INCOME, SAVINGS, UNFILED
 
 ROOT = Path(__file__).parents[2]
 DATA = ROOT / "data"
