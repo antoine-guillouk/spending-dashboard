@@ -12,8 +12,8 @@ import anthropic
 from banking.parse import card_merchant
 
 MODEL = "claude-haiku-5-5"
-GATEWAY = "https://llm-gateway.example.com"  # the key in the Keychain only works there
 KEYCHAIN = ["-s", "banking", "-a", "anthropic-api-key"]
+GATEWAY_ENTRY = ["-s", "banking", "-a", "gateway-url"]  # optional, for a key tied to a gateway
 SYSTEM = (
     "Classe chaque libellé de paiement par carte dans la catégorie de dépense la plus probable. "
     "Un libellé est souvent tronqué et peut finir par une ville ; le nom entre parenthèses, "
@@ -29,19 +29,24 @@ class CategorizeError(Exception):
     pass
 
 
-def api_key() -> str:
+def _keychain(entry: list[str]) -> str | None:
     found = subprocess.run(
-        ["security", "find-generic-password", *KEYCHAIN, "-w"],
+        ["security", "find-generic-password", *entry, "-w"],
         check=False,
         capture_output=True,
         text=True,
     )
-    if found.returncode != 0:
+    return (found.stdout.strip() or None) if found.returncode == 0 else None
+
+
+def api_key() -> str:
+    key = _keychain(KEYCHAIN)
+    if key is None:
         raise CategorizeError(
             "Pas de clé API dans le Trousseau. Dans un terminal : "
             f"`security add-generic-password {' '.join(KEYCHAIN)} -w`"
         )
-    return found.stdout.strip()
+    return key
 
 
 def merchant_text(label: str) -> str:
@@ -95,7 +100,9 @@ def categorize(
         "required": ["results"],
         "additionalProperties": False,
     }
-    client = client or anthropic.Anthropic(api_key=api_key(), base_url=GATEWAY, timeout=60)
+    client = client or anthropic.Anthropic(
+        api_key=api_key(), base_url=_keychain(GATEWAY_ENTRY), timeout=60
+    )
     try:
         response = client.messages.create(
             model=MODEL,

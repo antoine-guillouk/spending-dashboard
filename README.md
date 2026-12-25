@@ -20,17 +20,23 @@ Les opérations se cherchent par libellé dans « Dépenses » (mois et catégor
 
 ## Classement par Claude (facultatif)
 
-Les appels passent par la gateway LLM de l'employeur (`GATEWAY` dans `categorize.py`). Ajoute sa clé dans le Trousseau (la commande la demande sans l'afficher) :
+Ajoute ta clé API Anthropic dans le Trousseau (la commande la demande sans l'afficher) :
 
 ```sh
 security add-generic-password -s banking -a anthropic-api-key -w
+```
+
+Si la clé passe par une gateway LLM, ajoute aussi son adresse, sinon les appels vont à l'API d'Anthropic :
+
+```sh
+security add-generic-password -s banking -a gateway-url -w
 ```
 
 Chaque import envoie alors les marchands de carte encore inconnus, avec les marchands de carte déjà classés et leur catégorie comme exemples : tes corrections, signalées comme telles, guident ainsi les marchands semblables (celles d'avant le 24/12/2026 partent sans ce signalement). Un marchand déjà classé garde sa catégorie. Le dashboard affiche avant l'envoi les marchands déjà en attente ; ceux d'un nouvel export partent dès son import. Sans clé, tout se classe à la main.
 
 ## Confidentialité
 
-- Seuls les noms de marchands des paiements par carte sont envoyés, avec la liste des catégories : ni date, ni montant, ni virement, ni prélèvement. Les marchands de carte déjà classés, même à la main, repartent à chaque envoi avec leur catégorie. Un nom de marchand peut être sensible, par exemple celui d'un médecin. La gateway de l'employeur peut journaliser ces noms.
+- Seuls les noms de marchands des paiements par carte sont envoyés, avec la liste des catégories : ni date, ni montant, ni virement, ni prélèvement. Les marchands de carte déjà classés, même à la main, repartent à chaque envoi avec leur catégorie. Un nom de marchand peut être sensible, par exemple celui d'un médecin. Une gateway, si tu en utilises une, peut journaliser ces noms.
 - Les données restent dans `data/`, hors git. Une sauvegarde Time Machine les contient.
 - Le serveur n'écoute que sur `127.0.0.1`.
 

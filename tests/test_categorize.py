@@ -1,10 +1,12 @@
 import json
+import subprocess
 from types import SimpleNamespace
 
 import anthropic
 import httpx2
 import pytest
 
+from banking import categorize as module
 from banking import store
 from banking.categorize import CategorizeError, categorize, example_lines
 from banking.store import Categories
@@ -82,3 +84,13 @@ def test_failures_are_reported(client):
     label = "Paiement par carte - X0000 CAFE BLEU LYON   04/03"
     with pytest.raises(CategorizeError):
         categorize({"CAFE BLEU LYON": label}, CATEGORIES, client=client)
+
+
+def test_gateway_is_optional(monkeypatch):
+    def security(args, **_):
+        found = "gateway-url" not in args
+        return subprocess.CompletedProcess(args, 0 if found else 44, "secret\n" if found else "")
+
+    monkeypatch.setattr(subprocess, "run", security)
+    assert module._keychain(module.GATEWAY_ENTRY) is None
+    assert module.api_key() == "secret"
