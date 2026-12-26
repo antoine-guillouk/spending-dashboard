@@ -11,7 +11,7 @@ Mets `suivi.md` à jour après chaque étape terminée et avant de finir une ses
 ## Règles
 
 - **Données privées** : `data/` contient les vraies opérations. Ne l'ouvre que si Antoine pose une question qui le demande, avec la requête la plus étroite possible.
-- Captures d'écran et essais d'interface : dans une copie du projet avec des données fictives, jamais sur `data/`.
+- Captures d'écran et essais d'interface : sur des données fictives (`scripts/demo_data.py`, puis `SPENDING_DATA=data-demo`), jamais sur `data/`.
 - Seuls les marchands de paiements par carte peuvent partir au LLM. Ni virement, ni prélèvement, ni date, ni montant.
 - Code en anglais, interface et documentation en français. Montants en centimes entiers.
 - Pages dans `app.py`, graphiques dans `charts.py`, calculs dans `kpis.py`. Interface en Streamlit et Altair natifs. Seul CSS admis : `STYLE` dans `app.py` (marge de page, fond des cartes).

@@ -1,5 +1,6 @@
 """Streamlit dashboard. Run with `uv run streamlit run src/spending_dashboard/app.py`."""
 
+import os
 from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
@@ -15,7 +16,7 @@ from spending_dashboard.parse import CARD
 from spending_dashboard.store import INCOME, SAVINGS, UNFILED
 
 ROOT = Path(__file__).parents[2]
-DATA = ROOT / "data"
+DATA = Path(os.environ.get("SPENDING_DATA") or ROOT / "data")
 INBOX, ARCHIVE = DATA / "inbox", DATA / "archive"
 
 # Streamlit has no setting for the page padding or the fill of a card.
@@ -84,7 +85,7 @@ def run_import(conn, categories) -> None:
         else:
             messages.append(("error", f"{name} non importé : {result}"))
     if not messages:
-        messages.append(("info", "Aucun export dans data/inbox/."))
+        messages.append(("info", f"Aucun export dans {DATA.name}/inbox/."))
     try:
         examples = example_lines(store.filed_card_labels(conn), categories.spending)
         found = categorize(store.unknown_card_labels(conn), categories.spending, examples=examples)
@@ -605,7 +606,9 @@ def page(conn, categories) -> None:
             if examples:
                 st.code("\n".join(examples), language=None, height=200)
     if month is None:
-        st.info("Dépose un export Crédit Agricole (.xlsx) dans data/inbox/ puis clique Importer.")
+        st.info(
+            f"Dépose un export Crédit Agricole (.xlsx) dans {DATA.name}/inbox/ puis clique Importer."
+        )
         return
 
     month_ops = kpis.in_month(ops, month)

@@ -76,6 +76,15 @@ Chaque import envoie alors les marchands de carte encore inconnus, avec les marc
 
 ## Développement
 
+Pour travailler sans toucher à tes opérations, génère des données fictives et lance l'application dessus. La variable `SPENDING_DATA` remplace le dossier `data/`.
+
+```sh
+uv run python scripts/demo_data.py
+SPENDING_DATA=data-demo uv run streamlit run src/spending_dashboard/app.py
+```
+
+Vérifications, aussi lancées par la CI à chaque PR :
+
 ```sh
 uv run pytest
 uv run ruff check && uv run ruff format --check
