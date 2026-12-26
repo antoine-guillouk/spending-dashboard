@@ -28,6 +28,21 @@ cd spending-dashboard
 uv run streamlit run src/spending_dashboard/app.py
 ```
 
+## Au quotidien : un dossier de prod
+
+Pour modifier le code sans risque pour tes opérations, garde-les dans un second dossier, calé sur la dernière release :
+
+```sh
+git worktree add --detach ../spending-dashboard-prod v0.1.0
+cd ../spending-dashboard-prod
+# Si tu as déjà des données, serveur arrêté : mv ../spending-dashboard/data .
+uv run streamlit run src/spending_dashboard/app.py
+```
+
+Pour passer à la release suivante, arrête le serveur puis lance `scripts/update_prod.sh` dans ce dossier : il sauvegarde la base dans `data/backups/` avant de changer de version.
+
+Ne supprime pas ce dossier (`git worktree remove` compris) sans avoir copié `data/` : la base et ses sauvegardes partiraient avec.
+
 ## Utilisation
 
 1. Sur le site du Crédit Agricole, exporte les opérations de tous tes comptes en xlsx. Commence par plusieurs mois : les récurrents demandent trois mois.
