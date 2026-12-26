@@ -47,13 +47,8 @@ def write_export(path: Path, today: date) -> None:
             if when > today:
                 continue
             if kind == "card":
-                seen = when - timedelta(days=1)
-                label = f"Paiement par carte - X0000 {party} LYON   {seen:%d/%m}"
                 amount = round(amount * (1 + number % 3 / 10), 2)  # months that differ
-            elif kind == "debit":
-                label = f"Prélèvement - {party} - Demo"
-            else:
-                label = f"Virement en votre faveur - {party}"
+            label = LABELS[kind].format(party, when - timedelta(days=1))
             checking.append((when, label, amount))
         move = date(year, index + 1, 28)
         if move <= today:
@@ -88,18 +83,11 @@ def main(folder: Path) -> None:
     write_export(export, date.today())
     conn = store.connect(database)
     store.import_file(conn, export)
-    labels = {
-        "card": "Paiement par carte - X0000 {} LYON   01/01",
-        "debit": "Prélèvement - {}",
-        "transfer": "Virement en votre faveur - {}",
+    keys = {
+        classify_label(LABELS[kind].format(party, date.today()))[1]: category
+        for _, kind, party, _, category in MONTHLY
     }
-    store.remember_keys(
-        conn,
-        {
-            classify_label(labels[kind].format(party))[1]: category
-            for _, kind, party, _, category in MONTHLY
-        },
-    )
+    store.remember_keys(conn, keys)
     store.save_budgets(conn, BUDGETS)
     conn.close()
     print(f"Données fictives dans {folder}")
