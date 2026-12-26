@@ -81,4 +81,4 @@ uv run pytest
 uv run ruff check && uv run ruff format --check
 ```
 
-Projet écrit avec [Claude Code](https://claude.com/claude-code) ; les consignes données à l'agent sont dans [`CLAUDE.md`](CLAUDE.md). Licence [MIT](LICENSE).
+Projet écrit avec [Claude Code](https://claude.com/claude-code) ; les consignes données à l'agent sont dans [`AGENTS.md`](AGENTS.md). Licence [MIT](LICENSE).
