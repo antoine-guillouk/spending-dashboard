@@ -9,7 +9,7 @@ from statistics import median
 from typing import NamedTuple
 from unicodedata import combining, normalize
 
-from spending_dashboard.parse import CARD, DEBIT, TRANSFER, is_savings
+from spending_dashboard.labels import CARD, DEBIT, TRANSFER
 from spending_dashboard.store import INCOME, SAVINGS, UNFILED, Categories, Op
 
 NEW_DAYS = 60
@@ -107,7 +107,7 @@ def left_over(ops: list[Op]) -> int:
 
 def savings(ops: list[Op]) -> int:
     """Transfers into the savings accounts and to savings held elsewhere, minus withdrawals."""
-    own = sum(op.amount for op in ops if is_savings(op.account) and op.kind == TRANSFER)
+    own = sum(op.amount for op in ops if op.savings and op.kind == TRANSFER)
     # From a savings account to savings elsewhere, the two terms cancel out: nothing new is saved.
     return own - sum(op.amount for op in ops if op.category == SAVINGS and not op.internal)
 
@@ -138,14 +138,20 @@ def unfiled(ops: list[Op]) -> list[Op]:
 
 
 def covered_days(periods: list[tuple[str, date, date]], month: str) -> set[int]:
-    """Days of the month found in an export of the current account."""
+    """Days known for every current account followed by then: half-known days would look cheap."""
+    # shortcut: a closed account leaves all the later days unknown; add an end date when it happens.
+    spans = defaultdict(list)
+    for account, start, end in periods:
+        spans[account].append((start, end))
+
+    def known(day: date) -> bool:
+        followed = [found for found in spans.values() if min(found)[0] <= day]
+        return bool(followed) and all(
+            any(start <= day <= end for start, end in found) for found in followed
+        )
+
     year, number = map(int, month.split("-"))
-    return {
-        day
-        for day in range(1, monthrange(year, number)[1] + 1)
-        for account, start, end in periods
-        if not is_savings(account) and start <= date(year, number, day) <= end
-    }
+    return {day for day in range(1, days_in(month) + 1) if known(date(year, number, day))}
 
 
 def days_in(month: str) -> int:

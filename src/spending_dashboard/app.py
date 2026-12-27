@@ -12,7 +12,7 @@ from spending_dashboard import charts, kpis, store
 from spending_dashboard.categorize import CategorizeError, categorize, example_lines, merchant_text
 from spending_dashboard.charts import euros, month_name, theme
 from spending_dashboard.kpis import OVER, SOON
-from spending_dashboard.parse import CARD
+from spending_dashboard.labels import CARD
 from spending_dashboard.store import INCOME, SAVINGS, UNFILED
 
 ROOT = Path(__file__).parents[2]

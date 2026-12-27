@@ -8,7 +8,8 @@ from datetime import date
 from pathlib import Path
 from zipfile import BadZipFile
 
-from spending_dashboard.parse import CARD, TRANSFER, classify_label, parse_export
+from spending_dashboard.labels import CARD, TRANSFER, classify_label
+from spending_dashboard.parse import Account, is_savings, parse_export
 
 UNFILED = "À classer"
 INCOME = "Revenus"
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS operations (
     category TEXT,
     internal INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY, savings INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS key_categories (key TEXT PRIMARY KEY, category TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS corrected_keys (key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, amount INTEGER NOT NULL);
@@ -53,6 +55,7 @@ class Op:
     category: str
     internal: bool
     by_model: bool = False
+    savings: bool = False  # held on a savings account
 
 
 @dataclass(frozen=True)
@@ -77,8 +80,21 @@ def connect(path) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _register_accounts(conn)
     _release_wero_keys(conn)
     return conn
+
+
+def _register_accounts(conn) -> None:
+    """Databases older than the accounts table only hold Crédit Agricole exports."""
+    names = conn.execute(
+        "SELECT account FROM operations UNION SELECT account FROM imports"
+        " EXCEPT SELECT name FROM accounts"
+    ).fetchall()
+    with conn:
+        conn.executemany(
+            "INSERT INTO accounts VALUES (?, ?)", [(name, is_savings(name)) for (name,) in names]
+        )
 
 
 def _release_wero_keys(conn) -> None:
@@ -96,11 +112,18 @@ def _release_wero_keys(conn) -> None:
 
 
 def import_file(conn: sqlite3.Connection, path: Path) -> int:
+    """Import a Crédit Agricole export, and return how many operations are new."""
+    return add_accounts(conn, parse_export(path))
+
+
+def add_accounts(conn: sqlite3.Connection, accounts: list[Account]) -> int:
     """Add the operations the database does not have yet, and return how many."""
-    accounts = parse_export(path)
     added = 0
     with conn:
         for account in accounts:
+            conn.execute(
+                "INSERT OR IGNORE INTO accounts VALUES (?, ?)", (account.name, account.savings)
+            )
             conn.execute(
                 "INSERT OR REPLACE INTO imports VALUES (?, ?, ?, ?, ?)",
                 (
@@ -173,7 +196,8 @@ def _pair_internal_transfers(conn) -> None:
 
 def load_operations(conn, categories: Categories) -> list[Op]:
     rows = conn.execute(
-        "SELECT o.*, k.category AS key_category, c.key IS NOT NULL AS corrected FROM operations o"
+        "SELECT o.*, k.category AS key_category, c.key IS NOT NULL AS corrected, a.savings"
+        " FROM operations o JOIN accounts a ON a.name = o.account"
         " LEFT JOIN key_categories k ON k.key = o.key"
         " LEFT JOIN corrected_keys c ON c.key = o.key ORDER BY o.date DESC, o.id"
     )
@@ -196,6 +220,7 @@ def load_operations(conn, categories: Categories) -> list[Op]:
             and row["category"] not in valid
             and row["key_category"] in valid
             and not row["corrected"],
+            savings=bool(row["savings"]),
         )
         for row in rows
     ]
@@ -251,7 +276,11 @@ def save_budgets(conn, budgets: dict[str, int]) -> None:
 
 
 def load_periods(conn) -> list[tuple[str, date, date]]:
-    rows = conn.execute("SELECT account, start, end FROM imports WHERE start IS NOT NULL")
+    """What is known of the current accounts."""
+    rows = conn.execute(
+        "SELECT i.account, i.start, i.end FROM imports i JOIN accounts a ON a.name = i.account"
+        " WHERE i.start IS NOT NULL AND NOT a.savings"
+    )
     return [
         (r["account"], date.fromisoformat(r["start"]), date.fromisoformat(r["end"])) for r in rows
     ]

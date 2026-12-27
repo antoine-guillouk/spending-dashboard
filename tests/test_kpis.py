@@ -8,7 +8,9 @@ CATEGORIES = Categories(fixed=["Logement", "Abonnements"], variable=["Restos & b
 
 
 def op(day, amount, category, kind="card", key="K", account="Compte de Dépôt", internal=False):
-    return Op(0, account, date.fromisoformat(day), "x", amount, kind, key, category, internal)
+    savings = account != "Compte de Dépôt"
+    day = date.fromisoformat(day)
+    return Op(0, account, day, "x", amount, kind, key, category, internal, savings=savings)
 
 
 MARCH = [
@@ -75,10 +77,14 @@ def test_projection_follows_the_export_and_not_today():
     periods = [
         ("Compte de Dépôt", date(2026, 3, 1), date(2026, 3, 8)),
         ("Compte de Dépôt", date(2026, 3, 5), date(2026, 3, 10)),
-        ("LDD", date(2026, 3, 1), date(2026, 3, 31)),
     ]
     covered = kpis.covered_days(periods, "2026-03")
     assert covered == set(range(1, 11))
+    other = ("Autre banque", date(2026, 3, 4), date(2026, 3, 31))
+    # A bank added on the 4th does not hide the days before, and both are needed from then on.
+    assert kpis.covered_days([*periods, other], "2026-03") == set(range(1, 11))
+    assert kpis.covered_days([*periods, other], "2026-04") == set()
+    assert kpis.covered_days([], "2026-03") == set()
     assert kpis.projection(10000, covered, "2026-03") == 31000
     assert kpis.projection(10000, {1, 2, 3}, "2026-03") is None
 

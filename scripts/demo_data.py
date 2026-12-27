@@ -7,7 +7,7 @@ from pathlib import Path
 import openpyxl
 
 from spending_dashboard import store
-from spending_dashboard.parse import classify_label
+from spending_dashboard.labels import classify_label
 
 CHECKING = "Compte de Dépôt n° 00000000001"
 SAVINGS = "Livret A carte n° 00000000002"
