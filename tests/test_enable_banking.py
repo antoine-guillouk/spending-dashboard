@@ -164,6 +164,53 @@ def test_another_bank_is_not_mistaken_for_the_file_account(filed):
     assert messages[1][0] == "warning" and "Compte de Dépôt" in messages[1][1]
 
 
+def test_a_history_the_bank_only_starts_to_give_is_not_added_apart(filed):
+    before = labels(filed)
+    with pytest.raises(linking.AdoptionError, match="3 opération"):
+        connect(filed, FakeBank([COFFEE_API, COFFEE_API]))
+    [(level, text)] = connect(filed, FakeBank([]))[1:]
+    assert level == "warning" and "Compte de Dépôt" in text
+    assert labels(filed) == before and linking.linked_accounts(filed) == []
+
+
+def test_operations_older_than_the_last_reading_are_not_added_again(filed):
+    # The bank first gives March 10 on, so that the older labels stay those of the file.
+    connect(filed, FakeBank([RENT_API, WERO_API]), TODAY + timedelta(days=5))
+    before = labels(filed)
+    later, bank = TODAY + timedelta(days=100), FakeBank(FEED)
+    assert enable_banking.sync(filed, bank, later) == [("Compte de Dépôt", 0)]
+    assert bank.queries[0] == {"strategy": "longest"}
+    connect(filed, FakeBank(FEED), later)
+    assert labels(filed) == before
+
+
+def test_an_account_empty_at_first_gets_its_whole_history_later():
+    conn, bank = store.connect(":memory:"), FakeBank([])
+    connect(conn, bank)
+    bank.operations = FEED
+    assert enable_banking.sync(conn, bank, TODAY) == [("Banque · Dépôt", 6)]
+
+
+def test_an_account_that_fails_at_login_does_not_stop_the_others():
+    conn = store.connect(":memory:")
+    second = {**ACCOUNT, "uid": "u2", "identification_hash": "h2", "name": "Joint"}
+    bank = FakeBank([COFFEE_API], [ACCOUNT, second])
+    answer = bank.call
+
+    def call(method, path, **options):
+        if "/u1/" in path:
+            raise BankError("panne")
+        return answer(method, path, **options)
+
+    bank.call = call
+    messages = connect(conn, bank)
+    assert messages[-1][0] == "error" and "panne" in messages[-1][1]
+    assert [account.name for account in linking.linked_accounts(conn)] == ["Banque · Joint"]
+    bank.accounts = [ACCOUNT]
+    with pytest.raises(BankError, match="panne"):
+        connect(conn, bank)
+
+
 def test_two_shops_paid_the_same_do_not_exchange_their_names(export):
     conn = store.connect(":memory:")
     twin = ("05/03/2026", "Paiement par carte - X0000 KIOSQUE LYON   04/03 - Kiosque", 3.5, None)

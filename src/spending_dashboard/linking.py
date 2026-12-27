@@ -15,15 +15,18 @@ from spending_dashboard.store import add_accounts
 class LinkedAccount:
     name: str
     savings: bool
+    identity: str
     uid: str
     valid_until: date
-    last_day: date | None
+    last_day: date | None  # None as long as it has no operation
 
 
 def linked_accounts(conn) -> list[LinkedAccount]:
     """The accounts read through the API."""
     rows = conn.execute(
-        "SELECT a.name, a.savings, a.uid, c.valid_until, max(i.end) AS last_day FROM accounts a"
+        "SELECT a.name, a.savings, a.identity, a.uid, c.valid_until, CASE WHEN EXISTS"
+        " (SELECT 1 FROM operations o WHERE o.account = a.name) THEN max(i.end) END AS last_day"
+        " FROM accounts a"
         " JOIN connections c ON c.bank = a.bank LEFT JOIN imports i ON i.account = a.name"
         " GROUP BY a.name ORDER BY a.name"
     )
@@ -31,6 +34,7 @@ def linked_accounts(conn) -> list[LinkedAccount]:
         LinkedAccount(
             row["name"],
             bool(row["savings"]),
+            row["identity"],
             row["uid"],
             date.fromisoformat(row["valid_until"]),
             date.fromisoformat(row["last_day"]) if row["last_day"] else None,
@@ -64,14 +68,24 @@ def connect_bank(conn, bank: str, valid_until: date, found: list[Found]) -> list
     An account may already be there, from an older login or from file exports. Returns what to tell
     the user, as (level, text).
     """
-    messages, histories = [], []
+    messages, histories, kept = [], [], []
     for item in found:
         known = conn.execute("SELECT name FROM accounts WHERE identity = ?", (item.identity,))
         if row := known.fetchone():
             item.account.name = row["name"]
+            kept.append(item)
             continue
         taken = [name for name, _ in histories]
         others = [name for name in _file_accounts(conn, item.account) if name not in taken]
+        if others and not item.account.operations:
+            # Linked now, it would later bring as new the operations the files already gave.
+            text = (
+                f"« {item.account.name} » n'a aucune opération, impossible de dire si c'est"
+                f" {' ou '.join(others)} : pas connecté."
+            )
+            messages.append(("warning", text))
+            continue
+        kept.append(item)
         if history := _find_history(conn, item.account, others):
             histories.append(history)
             item.account.name = history[0]
@@ -87,10 +101,10 @@ def connect_bank(conn, bank: str, valid_until: date, found: list[Found]) -> list
         )
         for _, pairs in histories:
             _take_over(conn, pairs)
-        for item in found:
+        for item in kept:
             _link(conn, bank, item, item.account.name in [name for name, _ in histories])
         # Last on purpose: it commits, or rolls back all of the above with itself.
-        added = add_accounts(conn, [item.account for item in found])
+        added = add_accounts(conn, [item.account for item in kept])
     return [("success", f"{bank} : {added} nouvelle(s) opération(s)"), *messages]
 
 
@@ -128,16 +142,17 @@ class Pair(NamedTuple):
 
 def _find_history(conn, account: Account, names: list[str]) -> tuple[str, list[Pair]] | None:
     """The account imported from files that is this one, with its operations paired to the API's."""
-    if not account.operations:
-        return None
-    first = min(op.date for op in account.operations).isoformat()
+    days = [op.date.isoformat() for op in account.operations]
     for name in names:
         rows = conn.execute(
             "SELECT id, date, amount, label, key FROM operations WHERE account = ? AND date >= ?",
-            (name, first),
+            (name, min(days)),
         ).fetchall()
+        if not rows:
+            continue
         pairs = _pair_with_api(rows, account.operations)
-        if len(pairs) * 2 <= len(rows):
+        last = max(row["date"] for row in rows)
+        if len(pairs) * 2 <= min(len(rows), sum(day <= last for day in days)):
             continue  # another account: a few equal amounts mean nothing
         if missing := len(rows) - len(pairs):
             # The two sources word a label differently, so what is not paired would count twice.

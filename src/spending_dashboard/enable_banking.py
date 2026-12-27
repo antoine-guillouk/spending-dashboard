@@ -124,24 +124,23 @@ def finish_login(conn, client, login: Login, address: str, today: date) -> list[
     session = client.call("POST", "/sessions", json={"code": _login_code(login, address)})
     accounts = session.get("accounts") or []
     readable = [raw for raw in accounts if _is_readable(raw)]
-    found = [
-        linking.Found(
-            read_account(
-                client,
-                raw["uid"],
-                f"{login.bank} · {raw.get('name') or raw.get('product') or 'Compte'}",
-                raw["cash_account_type"] == SAVINGS_TYPE,
-                None,
-                today,
-            ),
-            raw["identification_hash"],
-            raw["uid"],
-        )
-        for raw in readable
-    ]
+    last_days = {linked.identity: linked.last_day for linked in linking.linked_accounts(conn)}
+    found, failed = [], []
+    for raw in readable:
+        name = f"{login.bank} · {raw.get('name') or raw.get('product') or 'Compte'}"
+        identity, savings = raw["identification_hash"], raw["cash_account_type"] == SAVINGS_TYPE
+        try:
+            account = read_account(
+                client, raw["uid"], name, savings, last_days.get(identity), today
+            )
+            found.append(linking.Found(account, identity, raw["uid"]))
+        except BankError as error:
+            failed.append(("error", f"{name} non connecté, recommence plus tard : {error}"))
+    if failed and not found:
+        raise BankError(failed[0][1])
     until = (session.get("access") or {}).get("valid_until")
     until = datetime.fromisoformat(until) if until else login.valid_until
-    messages = linking.connect_bank(conn, login.bank, until.date(), found)
+    messages = linking.connect_bank(conn, login.bank, until.date(), found) + failed
     if ignored := len(accounts) - len(readable):
         text = f"{ignored} compte(s) ignoré(s) : carte, devise ou accès non pris en charge."
         messages.append(("warning", text))
@@ -174,10 +173,9 @@ def sync(conn, client, today: date) -> list[tuple[str, int | str]]:
         try:
             if linked.valid_until <= today:
                 raise BankError("accès expiré, renouvelle-le dans « Banques ».")
-            since = None
-            if linked.last_day and today - linked.last_day <= HISTORY:
-                since = linked.last_day - OVERLAP
-            account = read_account(client, linked.uid, linked.name, linked.savings, since, today)
+            account = read_account(
+                client, linked.uid, linked.name, linked.savings, linked.last_day, today
+            )
             report.append((linked.name, store.add_accounts(conn, [account])))
         except BankError as error:
             report.append((linked.name, str(error)))
@@ -185,26 +183,32 @@ def sync(conn, client, today: date) -> list[tuple[str, int | str]]:
 
 
 def read_account(
-    client, uid: str, name: str, savings: bool, since: date | None, today: date
+    client, uid: str, name: str, savings: bool, last_day: date | None, today: date
 ) -> Account:
-    """The account since a day, or with all the history the bank gives."""
+    """What is new since the last day read, or all the history the bank gives."""
     try:
-        return _read_account(client, f"/accounts/{uid}", name, savings, since, today)
+        return _read_account(client, f"/accounts/{uid}", name, savings, last_day, today)
     except (KeyError, TypeError, ValueError, ArithmeticError) as error:
         raise BankError(f"Réponse de la banque illisible ({type(error).__name__}).") from error
 
 
 def _read_account(
-    client, path: str, name: str, savings: bool, since: date | None, today: date
+    client, path: str, name: str, savings: bool, last_day: date | None, today: date
 ) -> Account:
-    params = {"date_from": since.isoformat()} if since else {"strategy": "longest"}
+    since = last_day and last_day - OVERLAP
+    recent = since and today - since <= HISTORY
+    params = {"date_from": since.isoformat()} if recent else {"strategy": "longest"}
     found = all_pages(
         lambda query: client.call("GET", f"{path}/transactions", params=query), params
     )
     # A pending operation may still change or vanish: it comes back once booked.
     operations = [_operation(raw) for raw in found if raw.get("status") in (None, "BOOK")]
+    if since:
+        # Older ones are known, maybe under the label of a file: they would count twice.
+        # shortcut: a first history shorter than OVERLAP would still do; store its first day then.
+        operations = [op for op in operations if op.date >= since]
     account = Account(name, savings, operations=operations)
-    account.start = since or min((op.date for op in operations), default=today)
+    account.start = since if recent else min((op.date for op in operations), default=today)
     account.end = today
     balances = {b["balance_type"]: b for b in client.call("GET", f"{path}/balances")["balances"]}
     if kind := next((kind for kind in BALANCES if kind in balances), None):
