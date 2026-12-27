@@ -3,12 +3,13 @@
 import os
 from collections import Counter, defaultdict
 from contextlib import closing
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from spending_dashboard import charts, kpis, store
+from spending_dashboard import charts, enable_banking, kpis, linking, store
 from spending_dashboard.categorize import CategorizeError, categorize, example_lines, merchant_text
 from spending_dashboard.charts import euros, month_name, theme
 from spending_dashboard.kpis import OVER, SOON
@@ -18,6 +19,9 @@ from spending_dashboard.store import INCOME, SAVINGS, UNFILED
 ROOT = Path(__file__).parents[2]
 DATA = Path(os.environ.get("SPENDING_DATA") or ROOT / "data")
 INBOX, ARCHIVE = DATA / "inbox", DATA / "archive"
+DATABASE = DATA / "banking.sqlite"
+BANK = enable_banking.Client(DATA / "enable-banking")
+RENEW_BEFORE = timedelta(days=14)
 
 # Streamlit has no setting for the page padding or the fill of a card.
 STYLE = f"""<style>
@@ -77,15 +81,22 @@ def pick_category(category: str) -> None:
     st.session_state["category"] = EVERYTHING if same else category
 
 
-def run_import(conn, categories) -> None:
+def refresh(conn, categories) -> None:
+    """Read the banks, then the files left in the inbox, then file the new merchants."""
     messages = []
-    for name, result in store.import_inbox(conn, INBOX, ARCHIVE).items():
-        if isinstance(result, int):
-            messages.append(("success", f"{name} : {result} nouvelle(s) opération(s)"))
-        else:
-            messages.append(("error", f"{name} non importé : {result}"))
+    sources = (
+        ("synchronisé", enable_banking.sync(conn, BANK, date.today())),
+        ("importé", store.import_inbox(conn, INBOX, ARCHIVE).items()),
+    )
+    for done, results in sources:
+        for name, result in results:
+            if isinstance(result, int):
+                messages.append(("success", f"{name} : {result} nouvelle(s) opération(s)"))
+            else:
+                messages.append(("error", f"{name} non {done} : {result}"))
     if not messages:
-        messages.append(("info", f"Aucun export dans {DATA.name}/inbox/."))
+        nothing = f"Aucune banque connectée, et aucun export dans {DATA.name}/inbox/."
+        messages.append(("info", nothing))
     try:
         examples = example_lines(store.filed_card_labels(conn), categories.spending)
         found = categorize(store.unknown_card_labels(conn), categories.spending, examples=examples)
@@ -96,6 +107,82 @@ def run_import(conn, categories) -> None:
         messages.append(("warning", f"Marchands non classés. {error}"))
     st.session_state["messages"] = messages
     st.rerun()
+
+
+@st.dialog("Banques", width="large")
+def banks_dialog() -> None:
+    # The dialog runs again on its own, after the page has closed its connection.
+    with closing(store.connect(DATABASE)) as conn:
+        banks(conn)
+
+
+def banks(conn) -> None:
+    for bank, until in linking.load_connections(conn).items():
+        st.markdown(f"**{bank}** · accès jusqu'au {until:%d/%m/%Y}")
+    if BANK.key_file() is None:
+        add_key()
+        return
+    try:
+        if "login" in st.session_state:
+            finish_login(conn, st.session_state["login"])
+        else:
+            choose_bank()
+    except enable_banking.AddressError as error:
+        st.error(str(error))
+    except (enable_banking.BankError, linking.AdoptionError) as error:
+        st.session_state.pop("login", None)
+        st.error(str(error))
+
+
+def add_key() -> None:
+    st.markdown(
+        "La connexion passe par [Enable Banking](https://enablebanking.com), gratuit pour ses "
+        "propres comptes. Crée une application **Production** avec l'adresse de retour "
+        f"`{enable_banking.REDIRECT}`, active-la avec « Activate by linking accounts », puis dépose "
+        "ici la clé `.pem` téléchargée."
+    )
+    sent = st.file_uploader("Clé de l'application", type="pem")
+    if sent:
+        try:
+            BANK.save_key(sent.name, sent.getvalue())
+        except enable_banking.BankError as error:
+            st.error(str(error))
+        else:
+            st.rerun(scope="fragment")
+
+
+def choose_bank() -> None:
+    if "banks" not in st.session_state:
+        st.session_state["banks"] = sorted(enable_banking.bank_consents(BANK))
+    bank = st.selectbox(
+        "Banque à connecter ou à renouveler",
+        st.session_state["banks"],
+        index=None,
+        placeholder="Choisis ta banque",
+    )
+    if st.button("Se connecter", type="primary", disabled=bank is None):
+        st.session_state["login"] = enable_banking.start_login(BANK, bank)
+        st.rerun(scope="fragment")
+
+
+def finish_login(conn, login) -> None:
+    st.link_button(f"1. Ouvrir la page de {login.bank}", login.url, type="primary")
+    st.markdown(
+        "2. Connecte-toi et n'accepte qu'un **accès à tes comptes**, jamais un paiement.  \n"
+        "3. La page d'arrivée affiche une erreur, c'est normal : copie toute son adresse."
+    )
+    with st.form("login-address", border=False):
+        address = st.text_input("Adresse de la page d'arrivée")
+        done = st.form_submit_button("Terminer", type="primary")
+    if st.button("Annuler"):
+        del st.session_state["login"]
+        st.rerun(scope="fragment")
+    if done and address:
+        with st.spinner("Lecture de l'historique…"):
+            found = enable_banking.finish_login(conn, BANK, login, address, date.today())
+        del st.session_state["login"]
+        st.session_state["messages"] = found
+        st.rerun()
 
 
 def comparison(previous) -> str | None:
@@ -456,8 +543,8 @@ def filing(conn, ops, categories) -> None:
     st.caption(
         "« Toutes » applique la catégorie à toutes les opérations du même marchand ou créancier, "
         "passées et futures. Un Wero se classe toujours seul. Pour un remboursement, choisis la "
-        "catégorie à réduire. « Épargne » sert aux versements vers une autre banque ou une "
-        "assurance vie : ils ne comptent pas en dépenses. Enregistre avant de changer la recherche ou "
+        "catégorie à réduire. « Épargne » sert aux versements vers un livret, une autre banque "
+        "ou une assurance vie : ils ne comptent pas en dépenses. Enregistre avant de changer la recherche ou "
         "le filtre, sinon les choix en cours sont perdus."
     )
     frame = pd.DataFrame(
@@ -569,7 +656,7 @@ def main() -> None:
         folder.mkdir(parents=True, exist_ok=True)
     DATA.chmod(0o700)
     categories = store.load_categories(ROOT / "categories.toml")
-    with closing(store.connect(DATA / "banking.sqlite")) as conn:
+    with closing(store.connect(DATABASE)) as conn:
         page(conn, categories)
 
 
@@ -578,7 +665,7 @@ def page(conn, categories) -> None:
     months = sorted({kpis.month_of(op.date) for op in ops})
 
     st.html(STYLE)
-    title, middle, right = st.columns([5, 2, 1], vertical_alignment="center")
+    title, middle, left, right = st.columns([5, 2, 1, 1], vertical_alignment="center")
     title.markdown("## Mes dépenses")
     month = None
     if months:
@@ -591,12 +678,19 @@ def page(conn, categories) -> None:
             label_visibility="collapsed",
             key="month",
         )
-    if right.button("Importer", type="primary", width="stretch"):
-        run_import(conn, categories)
+    if left.button("Banques", width="stretch"):
+        banks_dialog()
+    if right.button("Actualiser", type="primary", width="stretch"):
+        refresh(conn, categories)
+    for bank, until in linking.load_connections(conn).items():
+        if until - date.today() <= RENEW_BEFORE:
+            st.warning(f"L'accès à {bank} s'arrête le {until:%d/%m/%Y} : renouvelle-le.")
     for level, text in st.session_state.pop("messages", []):
         getattr(st, level)(text)
     if waiting := store.unknown_card_labels(conn):
-        with st.expander(f"{len(waiting)} marchand(s) à envoyer à Claude au prochain import"):
+        with st.expander(
+            f"{len(waiting)} marchand(s) à envoyer à Claude à la prochaine actualisation"
+        ):
             st.caption(
                 "Seuls ces noms sont envoyés, avec la liste des catégories et, comme exemples, les "
                 "commerces déjà classés ci-dessous."
@@ -607,7 +701,8 @@ def page(conn, categories) -> None:
                 st.code("\n".join(examples), language=None, height=200)
     if month is None:
         st.info(
-            f"Dépose un export Crédit Agricole (.xlsx) dans {DATA.name}/inbox/ puis clique Importer."
+            "Connecte ta banque avec « Banques », ou dépose un export Crédit Agricole (.xlsx) dans "
+            f"{DATA.name}/inbox/ puis clique « Actualiser »."
         )
         return
 

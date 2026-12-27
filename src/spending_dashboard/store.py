@@ -28,7 +28,15 @@ CREATE TABLE IF NOT EXISTS operations (
     category TEXT,
     internal INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY, savings INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts (
+    name TEXT PRIMARY KEY,
+    savings INTEGER NOT NULL,
+    bank TEXT,  -- the last three only for an account read through the API
+    identity TEXT UNIQUE,  -- the same after each login
+    uid TEXT  -- changes with each login
+);
+CREATE TABLE IF NOT EXISTS connections (bank TEXT PRIMARY KEY, valid_until TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS aliases (key TEXT PRIMARY KEY, known_as TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS key_categories (key TEXT PRIMARY KEY, category TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS corrected_keys (key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, amount INTEGER NOT NULL);
@@ -93,7 +101,8 @@ def _register_accounts(conn) -> None:
     ).fetchall()
     with conn:
         conn.executemany(
-            "INSERT INTO accounts VALUES (?, ?)", [(name, is_savings(name)) for (name,) in names]
+            "INSERT INTO accounts (name, savings) VALUES (?, ?)",
+            [(name, is_savings(name)) for (name,) in names],
         )
 
 
@@ -113,16 +122,20 @@ def _release_wero_keys(conn) -> None:
 
 def import_file(conn: sqlite3.Connection, path: Path) -> int:
     """Import a Crédit Agricole export, and return how many operations are new."""
-    return add_accounts(conn, parse_export(path))
+    # An account read through the API words its labels differently: a file would count them twice.
+    synced = {name for (name,) in conn.execute("SELECT name FROM accounts WHERE uid IS NOT NULL")}
+    return add_accounts(conn, [found for found in parse_export(path) if found.name not in synced])
 
 
 def add_accounts(conn: sqlite3.Connection, accounts: list[Account]) -> int:
     """Add the operations the database does not have yet, and return how many."""
     added = 0
+    aliases = dict(conn.execute("SELECT key, known_as FROM aliases").fetchall())
     with conn:
         for account in accounts:
             conn.execute(
-                "INSERT OR IGNORE INTO accounts VALUES (?, ?)", (account.name, account.savings)
+                "INSERT OR IGNORE INTO accounts (name, savings) VALUES (?, ?)",
+                (account.name, account.savings),
             )
             conn.execute(
                 "INSERT OR REPLACE INTO imports VALUES (?, ?, ?, ?, ?)",
@@ -148,7 +161,7 @@ def add_accounts(conn: sqlite3.Connection, accounts: list[Account]) -> int:
                     conn.execute(
                         "INSERT INTO operations (account, date, label, amount, kind, key)"
                         " VALUES (?, ?, ?, ?, ?, ?)",
-                        (*identity, op.kind, op.key),
+                        (*identity, op.kind, aliases.get(op.key, op.key)),
                     )
                     added += 1
         _pair_internal_transfers(conn)
