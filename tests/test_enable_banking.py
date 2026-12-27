@@ -168,9 +168,27 @@ def test_a_history_the_bank_only_starts_to_give_is_not_added_apart(filed):
     before = labels(filed)
     with pytest.raises(linking.AdoptionError, match="3 opération"):
         connect(filed, FakeBank([COFFEE_API, COFFEE_API]))
-    [(level, text)] = connect(filed, FakeBank([]))[1:]
+    [(level, text)] = connect(filed, FakeBank([]))
     assert level == "warning" and "Compte de Dépôt" in text
     assert labels(filed) == before and linking.linked_accounts(filed) == []
+    assert linking.load_connections(filed) == {}
+
+
+def test_an_empty_answer_after_a_long_pause_leaves_no_hole():
+    conn, bank = store.connect(":memory:"), FakeBank([COFFEE_API])
+    connect(conn, bank)
+    bank.operations = []
+    enable_banking.sync(conn, bank, TODAY + timedelta(days=100))
+    bank.operations = [COFFEE_API, booked("2026-04-20", -5, "PAIEMENT PAR CARTE X0000 LEA 19/04")]
+    report = enable_banking.sync(conn, bank, TODAY + timedelta(days=101))
+    assert report == [("Banque · Dépôt", 1)]
+
+
+def test_an_empty_file_account_does_not_keep_a_bank_out(export):
+    conn = store.connect(":memory:")
+    store.import_file(conn, export({CHECKING: ("1,00 €", [])}))
+    connect(conn, FakeBank([]))
+    assert [account.name for account in linking.linked_accounts(conn)] == ["Banque · Dépôt"]
 
 
 def test_operations_older_than_the_last_reading_are_not_added_again(filed):

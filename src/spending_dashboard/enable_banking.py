@@ -205,11 +205,15 @@ def _read_account(
     operations = [_operation(raw) for raw in found if raw.get("status") in (None, "BOOK")]
     if since:
         # Older ones are known, maybe under the label of a file: they would count twice.
-        # shortcut: a first history shorter than OVERLAP would still do; store its first day then.
+        # shortcut: if the bank's first history starts less than OVERLAP before the last reading,
+        # older operations of a file come back twice; store the first day it gave if that happens.
         operations = [op for op in operations if op.date >= since]
     account = Account(name, savings, operations=operations)
-    account.start = since if recent else min((op.date for op in operations), default=today)
-    account.end = today
+    account.start = (
+        since if recent else min((op.date for op in operations), default=last_day or today)
+    )
+    # An empty answer after a long pause proves nothing: the next reading starts from the same day.
+    account.end = today if recent or operations or not last_day else last_day
     balances = {b["balance_type"]: b for b in client.call("GET", f"{path}/balances")["balances"]}
     if kind := next((kind for kind in BALANCES if kind in balances), None):
         account.balance = _cents(balances[kind]["balance_amount"])

@@ -95,6 +95,8 @@ def connect_bank(conn, bank: str, valid_until: date, found: list[Found]) -> list
                 f"« {item.account.name} » ne ressemble pas à {', '.join(others)} : ajouté à part."
             )
             messages.append(("warning", text))
+    if not kept:
+        return messages
     with conn:
         conn.execute(
             "INSERT OR REPLACE INTO connections VALUES (?, ?)", (bank, valid_until.isoformat())
@@ -127,8 +129,10 @@ def _free_name(conn, name: str) -> str:
 
 
 def _file_accounts(conn, account: Account) -> list[str]:
+    """The accounts imported from files that this one may be. Without operations, nothing is lost."""
     rows = conn.execute(
-        "SELECT name FROM accounts WHERE uid IS NULL AND savings = ? ORDER BY name",
+        "SELECT name FROM accounts WHERE uid IS NULL AND savings = ?"
+        " AND name IN (SELECT account FROM operations) ORDER BY name",
         (account.savings,),
     )
     return [row["name"] for row in rows]
