@@ -9,7 +9,7 @@ import subprocess
 
 import anthropic
 
-from spending_dashboard.parse import card_merchant
+from spending_dashboard.labels import card_merchant
 
 MODEL = "claude-haiku-5-5"
 KEYCHAIN = ["-s", "spending-dashboard", "-a", "anthropic-api-key"]

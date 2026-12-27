@@ -98,3 +98,15 @@ def test_only_unconfirmed_card_keys_are_filed_by_the_model(march):
     store.file_operation(conn, rent, "Logement", whole_key=True)
     conn.execute("DELETE FROM corrected_keys")  # the model never files a direct debit
     assert not ops("1 Rue Exemple")[0].by_model
+
+
+def test_accounts_of_an_older_database_are_registered(tmp_path, march):
+    path = tmp_path / "banking.sqlite"
+    conn = store.connect(path)
+    store.import_file(conn, march)
+    conn.execute("DROP TABLE accounts")
+    conn.close()
+    conn = store.connect(path)
+    ops = store.load_operations(conn, CATEGORIES)
+    assert {op.account for op in ops if op.savings} == {"LDD Solidaire"} and len(ops) == 8
+    assert {account for account, _, _ in store.load_periods(conn)} == {"Compte de Dépôt"}

@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from conftest import CHECKING, COFFEE
 
-from spending_dashboard.parse import ParseError, classify_label, parse_export
+from spending_dashboard.parse import ParseError, parse_export
 
 
 def test_reads_every_section(march):
@@ -15,6 +15,7 @@ def test_reads_every_section(march):
     ]
     assert [checking.balance, livret.balance, ldd.balance] == [65862, 1, 600000]
     assert len(checking.operations) == 7 and livret.operations == [] and len(ldd.operations) == 1
+    assert [account.savings for account in (checking, livret, ldd)] == [False, True, True]
     assert livret.start == date(2026, 3, 1) and livret.end == date(2026, 3, 20)
     assert [op.amount for op in checking.operations] == [
         -350,
@@ -25,23 +26,6 @@ def test_reads_every_section(march):
         2000,
         50000,
     ]
-
-
-@pytest.mark.parametrize(
-    ("label", "expected"),
-    [
-        ("Paiement par carte - X0000 CAFE BLEU LYON   04/03", ("card", "CAFE BLEU LYON")),
-        ("Paiement par carte - X0000 FILMS COM PARIS  05/03 - Filmo", ("card", "Filmo")),
-        ("Prélèvement - Agence - Loyer\nREF1\nREF2", ("direct_debit", "Agence")),
-        ("Virement en votre faveur - WERO de ALEX MARTIN - pizza", ("transfer", None)),
-        ("Virement émis - VIR INST WERO vers ALEX MARTIN - pizza", ("transfer", None)),
-        ("Virement émis - WERONIKA NOWAK", ("transfer", "WERONIKA NOWAK")),
-        ("Virement en votre faveur - MUTUA 123456789 - X", ("transfer", "MUTUA")),
-        ("Retrait au distributeur - LYON", ("other", None)),
-    ],
-)
-def test_classifies_labels(label, expected):
-    assert classify_label(label) == expected
 
 
 @pytest.mark.parametrize(
